@@ -67,8 +67,8 @@ Angka di atas hanya contoh simulasi, bukan rekomendasi dosis kimia. Jenis cairan
 | 7 | AM2301 / DHT21 | Mengukur suhu dan kelembapan udara | Sensor udara, bukan sensor suhu air |
 | 8 | PZEM-004T V4.0 + CT | Mengukur parameter listrik AC | Foto spesifikasi menyebut UART TTL 9600 bps, 80–260 VAC, hingga 100 A; pastikan varian dan wiring terminal |
 | 9 | Flow sensor YF-S201 | Menghasilkan pulsa sesuai aliran air | Label menunjukkan 3,5–24 VDC dan rentang 1–30 L/menit |
-| 10 | Pompa peristaltik dosing DC (jumlah sesuai jenis cairan) | Menambahkan cairan dosis | Setiap cairan yang dikendalikan terpisah memerlukan pompa dan jalur selang sendiri; listing unit menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit |
-| 11 | MOSFET logic-level / driver DC (satu kanal per pompa) | Sakelar elektronik setiap pompa | Pilih modul yang benar-benar cocok untuk logika 3,3 V dan arus motor |
+| 10 | 3 × pompa peristaltik dosing DC | Menambahkan Nutrisi A, Nutrisi B, dan pH Down | Satu pompa khusus untuk setiap cairan; listing unit menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit; verifikasi arus start/stall |
+| 11 | 3 × MOSFET logic-level / driver DC | Sakelar elektronik masing-masing pompa A, B, dan pH Down | Satu kanal independen per pompa; kompatibel dengan logika 3,3 V dan arus motor |
 | 12 | Catu daya DC pompa | Menyuplai pompa | Gunakan catu 6 V yang stabil sesuai spesifikasi pompa |
 | 13 | Catu daya ESP32 dan sensor | Menyuplai rangkaian logika | 5 V/3,3 V sesuai modul; jangan mengambil arus pompa dari pin ESP32 |
 | 14 | Selang, fitting, wadah/tangki | Jalur cairan dan tempat pengujian | Pastikan bahan selang kompatibel dengan cairan |
@@ -194,7 +194,9 @@ Pembagian kerja final yang digunakan dalam dokumen ini:
                          PZEM-004T
                        AC energy meter
 
-ESP32 #1 GPIO outputs -> Driver/MOSFET per pump -> Pompa dosing
+GPIO25 -> MOSFET 1 -> Pompa Nutrisi A
+GPIO26 -> MOSFET 2 -> Pompa Nutrisi B
+GPIO14 -> MOSFET 3 -> Pompa pH Down
 ```
 
 Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry Pi tidak harus terhubung ke internet agar dashboard lokal dan MQTT berjalan. Untuk akses dari luar jaringan rumah/lab, diperlukan pengaturan jaringan tambahan; itu bukan bagian dari rancangan dasar ini.
@@ -263,6 +265,8 @@ Jangan menganggap nilai ADC mentah sama dengan nilai pH. Diperlukan kalibrasi.
 
 ## 5.3 Wiring ESP32 #1 — flow sensor YF-S201
 
+Gunakan **1 unit YF-S201** pada jalur sirkulasi utama untuk memantau aliran air. Sensor ini bukan pengukur volume dosis Nutrisi A, Nutrisi B, atau pH Down; debit pompa peristaltik dosing dikalibrasi terpisah dengan metode pengukuran volume per durasi.
+
 Rancangan untuk YF-S201:
 
 | Kabel sensor (umum) | Sambungan |
@@ -308,7 +312,7 @@ Sisi pengukuran AC:
 
 ## 5.5 Wiring pompa dosing 6 V pada ESP32 #1
 
-Pompa-pompa dosing (misalnya pH Up, pH Down, dan nutrisi) dikendalikan oleh ESP32 #1. Setiap pompa harus memiliki kanal MOSFET/driver sendiri agar cairan berbeda tidak tercampur melalui satu jalur. Jumlah pompa dan kanal driver final mengikuti jumlah pompa yang benar-benar dibeli. Pompa tidak boleh langsung dihubungkan ke GPIO.
+Sistem ini menggunakan **3 pompa dosing terpisah**: Pompa Nutrisi A, Pompa Nutrisi B, dan Pompa pH Down. Ketiganya dikendalikan ESP32 #1 melalui **3 kanal MOSFET/driver independen**. Setiap cairan memiliki botol, selang, dan pompa sendiri. Pompa tidak boleh langsung dihubungkan ke GPIO. Konfigurasi ini belum menyediakan pH Up.
 
 Rangkaian low-side MOSFET yang disarankan:
 
@@ -340,11 +344,23 @@ Gunakan MOSFET logic-level yang dapat aktif penuh dengan gate 3,3 V, atau modul 
 
 Tambahkan sekering pada jalur suplai pompa sesuai arus aktual dan gunakan catu 6 V yang mampu memasok arus start motor. Listing 300 mA adalah angka nominal; ukur arus aktual ketika pompa berjalan dan saat mulai berputar.
 
-Tambahkan kanal driver tambahan pada GPIO output yang aman dan belum dipakai, misalnya GPIO26, GPIO14, atau GPIO13, setelah memeriksa keseluruhan rangkaian dan menghindari pin strapping/konflik board. Satu GPIO hanya mengendalikan satu input driver; jangan menghubungkan motor langsung ke GPIO. Untuk setiap pompa, gunakan catu dan proteksi motor yang sesuai.
+Untuk konfigurasi 3 pompa saat ini, gunakan GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Satu GPIO hanya mengendalikan satu input driver. Jangan menghubungkan motor langsung ke GPIO. GPIO13 tidak dipakai pada konfigurasi tiga pompa ini.
+
+### Pemetaan tiga kanal pompa yang dipakai
+
+| Cairan | GPIO ESP32 #1 | Driver | Pompa |
+|---|---:|---|---|
+| Nutrisi A | GPIO25 | MOSFET 1 | Pompa peristaltik A |
+| Nutrisi B | GPIO26 | MOSFET 2 | Pompa peristaltik B |
+| pH Down | GPIO14 | MOSFET 3 | Pompa peristaltik pH Down |
+
+Untuk setiap kanal low-side N-MOSFET: positif supply 6 V menuju positif pompa; negatif pompa menuju Drain; Source menuju GND; Gate menerima sinyal GPIO melalui resistor 100–220 ohm dan diberi pulldown 10 kΩ ke GND. Pasang diode flyback pada setiap motor (katoda ke +6 V, anoda ke sisi Drain/negatif pompa) jika modul tidak memiliki proteksi yang sesuai. Satukan GND supply pompa dengan GND ESP32. Gunakan supply 6 V terpisah dari jalur 3,3 V/5 V ESP32 dan pilih kapasitas berdasarkan arus start/stall ketiga pompa; jangan menganggap angka 300 mA sebagai arus puncak.
+
+**Penting untuk nutrisi:** jangan pernah mencampur larutan pekat A dan B dalam satu wadah atau satu selang. Dosing A dan B dilakukan terpisah ke reservoir, disertai jeda/pengadukan yang memadai. Pompa pH Down juga diberikan bertahap, lalu tunggu pencampuran dan ukur ulang pH.
 
 ## 5.6 Ringkasan pin sementara
 
-Contoh alokasi output dosing ESP32 #1 jika diperlukan hingga empat kanal: GPIO25 untuk kanal 1, GPIO26 untuk kanal 2, GPIO14 untuk kanal 3, dan GPIO13 untuk kanal 4. Gunakan hanya sebanyak jumlah pompa yang benar-benar dipasang. Pastikan seluruh pin bebas dari konflik dengan perangkat lain dan lakukan uji kondisi OFF saat boot. Hindari pin strapping ESP32 klasik untuk kendali pompa.
+Alokasi output dosing yang dipakai pada rancangan ini adalah GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Semua output harus dipaksa LOW/OFF saat boot dan reset. Pastikan modul driver tidak membuat pompa menyala ketika ESP32 belum selesai booting.
 
 | Board | GPIO | Fungsi |
 |---|---:|---|
@@ -353,12 +369,13 @@ Contoh alokasi output dosing ESP32 #1 jika diperlukan hingga empat kanal: GPIO25
 | ESP32 #1 DevKit V1 30-pin | GPIO32 | Analog TDS 2 (ADC1, jika output analog) |
 | ESP32 #1 DevKit V1 30-pin | GPIO27 | DATA AM2301 |
 | ESP32 #1 DevKit V1 30-pin | GPIO33 | Pulsa YF-S201 (input digital; pull-up 3,3 V bila perlu) |
-| ESP32 #1 DevKit V1 30-pin | GPIO25 | Sinyal kendali driver pompa dosing kanal 1 (contoh) |
-| ESP32 #1 DevKit V1 30-pin | GPIO26 / GPIO14 / GPIO13 | Kanal driver tambahan bila diperlukan; verifikasi konflik/pin boot sebelum dipakai |
+| ESP32 #1 DevKit V1 30-pin | GPIO25 | IN driver MOSFET pompa Nutrisi A |
+| ESP32 #1 DevKit V1 30-pin | GPIO26 | IN driver MOSFET pompa Nutrisi B |
+| ESP32 #1 DevKit V1 30-pin | GPIO14 | IN driver MOSFET pompa pH Down |
 | ESP32 #2 | GPIO16 | RX UART dari TX PZEM (jika tersedia pada board) |
 | ESP32 #2 | GPIO17 | TX UART ke RX PZEM (jika tersedia pada board) |
 
-Mapping sensor ESP32 #1 sudah disesuaikan dengan ESP32 DevKit V1 30-pin. GPIO34, GPIO35, dan GPIO32 adalah input ADC1; GPIO27 untuk AM2301; GPIO33 untuk pulsa flow; GPIO25 sebagai contoh kendali driver pompa pertama. GPIO25, GPIO26, GPIO14, dan GPIO13 adalah contoh kanal output driver yang dapat dipilih sesuai jumlah pompa dan hasil pemeriksaan konflik; bukan berarti harus memakai empat pompa. GPIO16/17 pada ESP32 #2 adalah rancangan UART PZEM sementara dan harus dicocokkan dengan tipe board serta label TTL unit.
+Mapping ESP32 #1: GPIO34 untuk analog pH, GPIO35 untuk TDS 1, GPIO32 untuk TDS 2, GPIO27 untuk AM2301, GPIO33 untuk pulsa YF-S201, GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Tiga GPIO dosing mengendalikan tiga driver yang terpisah. GPIO16/17 pada ESP32 #2 adalah rancangan UART PZEM sementara dan harus dicocokkan dengan tipe board serta label TTL unit.
 
 # 6. Software yang digunakan
 
@@ -437,7 +454,7 @@ Contoh payload PZEM:
 Contoh perintah dosing yang diterima ESP32 #1:
 ```json
 {
-  "pump_id": "ph_up",
+  "pump_id": "nutrient_a",
   "action": "dose",
   "duration_ms": 1000,
   "request_id": "dose-0001"
@@ -447,14 +464,14 @@ Contoh perintah dosing yang diterima ESP32 #1:
 Contoh status dosing yang dikirim ESP32 #1:
 ```json
 {
-  "pump_id": "ph_up",
+  "pump_id": "nutrient_a",
   "state": "done",
   "duration_ms": 1000,
   "request_id": "dose-0001"
 }
 ```
 
-Nama `pump_id` hanya contoh. Gunakan ID terpisah untuk setiap pompa yang benar-benar terpasang (misalnya pH Up, pH Down, nutrisi A, nutrisi B). Firmware wajib memvalidasi ID pompa, durasi maksimum, izin mode, status sensor, dan interlock sebelum mengaktifkan driver.
+Gunakan ID pompa yang ditetapkan untuk tiga kanal ini: `nutrient_a`, `nutrient_b`, dan `ph_down`. Firmware hanya boleh menerima ID yang terdaftar, lalu memvalidasi durasi maksimum, izin mode, status sensor, dan interlock sebelum mengaktifkan driver. Karena pompa pH Up tidak termasuk perangkat saat ini, sistem tidak dapat menaikkan pH secara otomatis ketika pH terlalu rendah; tampilkan alarm dan minta tindakan operator.
 
 Angka payload hanya contoh format, bukan hasil pengukuran sebenarnya.
 
@@ -506,7 +523,7 @@ Kartu ringkasan:
 - Status komunikasi PZEM.
 
 ## 7.5 Halaman Dosing Control
-- Kartu dan kontrol terpisah untuk setiap pompa yang terpasang (contoh: pH Up, pH Down, nutrisi A, nutrisi B).
+- Tiga kartu dan kontrol terpisah: Nutrisi A, Nutrisi B, dan pH Down.
 - Tombol **Manual Dose** per pompa, pilihan durasi/volume yang sudah dikalibrasi, dan tombol **Stop All**.
 - Status tiap pompa: OFF / RUNNING / DONE / ERROR.
 - Riwayat dosing: waktu, ID pompa/cairan, durasi, estimasi volume, operator, alasan, dan hasil pembacaan setelah pencampuran.
@@ -619,6 +636,8 @@ Untuk tahap pertama penelitian, gunakan **satu tandon dan satu profil Pakcoy**. 
 
 Jangan langsung membuat aturan “pH rendah = pompa menyala terus”. Dosing harus berdasarkan jenis cairan, konsentrasi, volume tangki, dan hasil uji.
 
+**Batas aktuator saat ini:** hanya tersedia Nutrisi A, Nutrisi B, dan pH Down. Jika pH terlalu rendah, jangan menjalankan pompa pH Down; sistem harus memberi alarm karena belum ada pompa pH Up.
+
 Rancangan logika prototipe:
 
 ```text
@@ -631,7 +650,7 @@ Apakah mode dosing diizinkan?
    | Ya
         |
 Tentukan jenis koreksi dari aturan tervalidasi
-(pH Up / pH Down / nutrisi; jangan aktifkan pompa yang salah)
+(Nutrisi A, Nutrisi B, atau pH Down; jangan aktifkan pompa yang salah)
         |
 Periksa interlock: flow memadai, tidak ada pompa aktif,
 jeda dosing selesai, batas volume/durasi harian aman,
@@ -742,7 +761,7 @@ Gunakan Wokwi untuk menguji:
 - Logika ESP32.
 - Pembacaan ADC tiruan untuk pH/TDS.
 - Perhitungan pulsa flow sensor menggunakan input digital/pulse generator yang disimulasikan.
-- Logika timeout pompa menggunakan LED sebagai pengganti driver motor.
+- Logika timeout tiga pompa menggunakan tiga LED sebagai pengganti driver motor: GPIO25 = Nutrisi A, GPIO26 = Nutrisi B, GPIO14 = pH Down.
 - Koneksi MQTT jika konfigurasi simulasi mendukung broker yang dapat dijangkau.
 
 Tidak semua modul fisik (khususnya PZEM, papan pH tertentu, dan TDS Meter V1.0) tersedia sebagai komponen Wokwi yang identik. Karena itu, simulasi Wokwi hanya menguji **logika dan alur data**, bukan membuktikan akurasi sensor fisik.
@@ -753,7 +772,7 @@ Sebelum sensor asli terpasang, Node-RED dapat menerima payload uji yang dikirim 
 - TDS 1: 180 ppm; TDS 2: 185 ppm lalu berubah menjadi 260 ppm pada simulasi kanal yang diuji.
 - Flow: 0 lalu 1,2 L/menit.
 - PZEM: 220 V dan 80 W.
-- Pompa dosing pada ESP32 #1: OFF lalu RUNNING selama durasi uji lalu DONE. ESP32 #2 tetap hanya mengirim data PZEM.
+- Tiga pompa dosing ESP32 #1 diuji terpisah: Nutrisi A (GPIO25), Nutrisi B (GPIO26), dan pH Down (GPIO14), masing-masing OFF lalu RUNNING sesuai durasi uji lalu DONE. ESP32 #2 tetap hanya mengirim data PZEM.
 
 Data ini adalah **data dummy** untuk menguji tampilan. Dashboard harus menandainya sebagai SIMULASI agar tidak tertukar dengan data sensor asli.
 
@@ -786,7 +805,7 @@ Contoh struktur data yang dapat disimpan:
 | air_humidity | 68,0 | %RH |
 | flow | 1,25 | L/menit |
 | flow_volume | 8,4 | L |
-| dosing_pump_id | ph_up | ID pompa |
+| dosing_pump_id | nutrient_a / nutrient_b / ph_down | ID pompa |
 | dosing_duration | 1,0 | detik |
 | dosing_volume | hasil kalibrasi | mL |
 | dosing_state | OFF | status |
@@ -993,7 +1012,7 @@ Hari fase bukan aturan kaku. Pindah fase berdasarkan kondisi tanaman dan catatan
 7. Jangan menambahkan nutrisi AB Mix pekat langsung ke area probe. Pastikan cairan tercampur sebelum pembacaan ulang.
 8. Simpan nilai sebelum dosing, jenis cairan, volume/durasi, operator, waktu, dan nilai sesudah pencampuran.
 
-Pompa peristaltik yang tercantum pada inventaris memiliki spesifikasi listing 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, dan 20–60 mL/menit. Jika memakai beberapa pompa (misalnya pH Up, pH Down, nutrisi A/B), setiap pompa memerlukan driver dan jalur cairan tersendiri. Angka debit listing hanya perkiraan; debit nyata setiap pompa wajib diukur menggunakan selang, cairan, dan tegangan yang benar-benar dipakai.
+Pompa peristaltik yang tercantum pada inventaris memiliki spesifikasi listing 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, dan 20–60 mL/menit. Pada konfigurasi sekarang ada tiga pompa: Nutrisi A, Nutrisi B, dan pH Down. Masing-masing memerlukan driver dan jalur cairan tersendiri. Angka debit listing hanya perkiraan; debit nyata setiap pompa wajib diukur menggunakan selang, cairan, dan tegangan yang benar-benar dipakai.
 
 ### Tahap E — Evaluasi akhir
 
