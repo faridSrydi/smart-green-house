@@ -57,19 +57,32 @@ Angka di atas hanya contoh simulasi, bukan rekomendasi dosis kimia. Jenis cairan
 | 1 | ESP32 #1 | Akuisisi sensor kualitas air | Membaca pH dan TDS; dapat membaca sensor suhu jika modulnya tersedia |
 | 2 | ESP32 #2 | Akuisisi aliran/listrik dan kendali pompa | Membaca flow sensor dan PZEM; mengendalikan pompa melalui driver |
 | 3 | Raspberry Pi 5 | Server lokal | Menjalankan MQTT, database, backend, dan dashboard |
-| 4 | Elektroda pH E201-C BNC | Mengukur pH air | Probe saja; wajib dipasangkan dengan modul pengondisi sinyal pH |
-| 5 | Modul PH-Sensor | Mengolah sinyal elektroda pH | Foto menunjukkan 6 pin: TO, DO, PO, G, G, V+; pastikan urutan dari tulisan PCB |
-| 6 | Modul TDS Meter V1.0 + probe | Mengukur TDS | Perlu verifikasi tipe antarmuka dan pin konektornya |
-| 7 | PZEM-004T V4.0 + CT | Mengukur parameter listrik AC | Foto spesifikasi menyebut UART TTL 9600 bps, 80–260 VAC, hingga 100 A; pastikan varian dan wiring terminal |
-| 8 | Flow sensor YF-S201 | Menghasilkan pulsa sesuai aliran air | Label menunjukkan 3,5–24 VDC dan rentang 1–30 L/menit |
-| 9 | Pompa peristaltik dosing DC | Menambahkan cairan dosis | Listing menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit |
-| 10 | MOSFET logic-level / driver DC | Sakelar elektronik pompa | Pilih modul yang benar-benar cocok untuk logika 3,3 V dan arus motor |
-| 11 | Catu daya DC pompa | Menyuplai pompa | Gunakan catu 6 V yang stabil sesuai spesifikasi pompa |
-| 12 | Catu daya ESP32 dan sensor | Menyuplai rangkaian logika | 5 V/3,3 V sesuai modul; jangan mengambil arus pompa dari pin ESP32 |
-| 13 | Selang, fitting, wadah/tangki | Jalur cairan dan tempat pengujian | Pastikan bahan selang kompatibel dengan cairan |
-| 14 | Kabel, terminal, konektor, box | Perakitan | Pisahkan kabel AC dari rangkaian tegangan rendah |
+| 4 | AM2301 / DHT21 | Mengukur suhu dan kelembapan udara di sekitar tanaman | Sensor digital; hubungkan ke ESP32 #1. Tidak mengukur suhu air |
+| 5 | Elektroda pH E201-C BNC | Mengukur pH air | Probe saja; wajib dipasangkan dengan modul pengondisi sinyal pH |
+| 6 | Modul PH-Sensor | Mengolah sinyal elektroda pH | Foto menunjukkan 6 pin: TO, DO, PO, G, G, V+; pastikan urutan dari tulisan PCB |
+| 7 | Modul TDS Meter V1.0 + probe | Mengukur TDS | Perlu verifikasi tipe antarmuka dan pin konektornya |
+| 8 | PZEM-004T V4.0 + CT | Mengukur parameter listrik AC | Foto spesifikasi menyebut UART TTL 9600 bps, 80–260 VAC, hingga 100 A; pastikan varian dan wiring terminal |
+| 9 | Flow sensor YF-S201 | Menghasilkan pulsa sesuai aliran air | Label menunjukkan 3,5–24 VDC dan rentang 1–30 L/menit |
+| 10 | Pompa peristaltik dosing DC | Menambahkan cairan dosis | Listing menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit |
+| 11 | MOSFET logic-level / driver DC | Sakelar elektronik pompa | Pilih modul yang benar-benar cocok untuk logika 3,3 V dan arus motor |
+| 12 | Catu daya DC pompa | Menyuplai pompa | Gunakan catu 6 V yang stabil sesuai spesifikasi pompa |
+| 13 | Catu daya ESP32 dan sensor | Menyuplai rangkaian logika | 5 V/3,3 V sesuai modul; jangan mengambil arus pompa dari pin ESP32 |
+| 14 | Selang, fitting, wadah/tangki | Jalur cairan dan tempat pengujian | Pastikan bahan selang kompatibel dengan cairan |
+| 15 | Kabel, terminal, konektor, box | Perakitan | Pisahkan kabel AC dari rangkaian tegangan rendah |
 
 ## 3.2 Komponen yang terlihat pada foto
+
+### A. Sensor AM2301 (DHT21)
+AM2301 adalah sensor digital untuk mengukur **suhu udara (°C)** dan **kelembapan relatif udara (%RH)** di sekitar tanaman. Sensor ini menjadi pemantau lingkungan budidaya pakcoy, bukan pengukur suhu larutan nutrisi.
+
+- Tempatkan sensor di area tajuk tanaman, terlindung dari hujan/percikan dan sinar matahari langsung.
+- Beri ventilasi di sekitar sensor; jangan menutupnya rapat di dalam box kedap.
+- Gunakan catu 3,3 V yang sesuai dengan modul/sensor dan hubungkan GND bersama ESP32.
+- Jika berupa sensor telanjang tanpa modul, umumnya diperlukan resistor pull-up sekitar 4,7–10 kΩ antara DATA dan 3,3 V. Periksa breakout yang digunakan karena beberapa modul sudah memiliki resistor tersebut.
+- AM2301/DHT21 memiliki laju pembacaan relatif lambat; beri jeda sesuai datasheet/library (umumnya sekitar 2 detik atau lebih) dan jangan membaca terus-menerus setiap beberapa milidetik.
+
+**Catatan:** pembacaan AM2301 tidak boleh disebut suhu air. Jika suhu air tandon diperlukan, tambahkan sensor terpisah seperti DS18B20 waterproof.
+
 
 ### A. Elektroda pH E201-C BNC
 Elektroda ini adalah bagian sensor yang bersentuhan dengan sampel air. Kabel BNC menghubungkannya ke modul PH-Sensor. **Jangan sambungkan elektroda BNC langsung ke GPIO ESP32.** Sinyalnya sangat kecil dan memerlukan rangkaian pengondisi sinyal.
@@ -205,7 +218,18 @@ Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry P
 6. Pisahkan jalur AC 220 V dari rangkaian ESP32, sensor, dan kabel sinyal.
 7. PZEM terhubung ke sistem AC berbahaya. Pemasangan terminal AC/CT harus dilakukan oleh orang yang kompeten, dengan enclosure tertutup dan proteksi yang sesuai. Jangan merakit bagian AC di breadboard.
 
-## 5.2 Wiring ESP32 #1 — pH dan TDS
+## 5.2 Wiring ESP32 #1 — pH, TDS, dan AM2301
+
+Tambahan wiring AM2301 (contoh pin untuk ESP32 klasik; sesuaikan bila board yang dipakai ESP32-C3 atau varian lain):
+
+| AM2301 | ESP32 #1 | Keterangan |
+|---|---|---|
+| VCC | 3V3 | Gunakan tegangan sesuai label/datasheet modul |
+| GND | GND | Ground bersama |
+| DATA | GPIO27 (contoh) | Pin digital; gunakan pull-up 4,7–10 kΩ ke 3,3 V jika belum tersedia pada modul |
+
+Jangan menganggap GPIO27 wajib. Pastikan pin tersebut tersedia pada board dan tidak dipakai fungsi lain. Hindari memberi pull-up DATA ke 5 V karena GPIO ESP32 tidak toleran terhadap logika 5 V.
+
 
 Rancangan pin sementara:
 
@@ -426,6 +450,8 @@ Dashboard lokal dapat dibuka melalui browser HP/laptop yang terhubung ke jaringa
 
 ## 7.1 Halaman Overview
 Kartu ringkasan:
+- Suhu udara saat ini (°C).
+- Kelembapan udara saat ini (%RH).
 - pH saat ini.
 - TDS saat ini (ppm).
 - Debit air (L/menit).
@@ -438,6 +464,9 @@ Kartu ringkasan:
 - Status pompa dosing.
 
 ## 7.2 Halaman Water Quality
+- Suhu udara (°C) dan kelembapan relatif (%RH) dari AM2301 pada kartu lingkungan atau panel terpisah.
+- Grafik suhu dan kelembapan udara berdasarkan waktu.
+- Status sensor AM2301: normal, data kedaluwarsa, atau sensor error.
 - Gauge/angka pH.
 - Gauge/angka TDS.
 - Grafik pH berdasarkan waktu.
@@ -635,12 +664,13 @@ Ketentuan minimum:
 **Output:** daftar komponen final dan pinout yang sudah terverifikasi.
 
 ## Tahap 2 — Uji setiap sensor secara terpisah
-1. Uji modul pH tanpa menghubungkan ke sistem lain.
-2. Ukur tegangan PO terhadap GND.
-3. Uji TDS sesuai antarmuka modul.
-4. Uji flow sensor dengan air mengalir dan hitung pulsa.
-5. Uji PZEM pada instalasi AC yang aman oleh teknisi kompeten.
-6. Catat hasil dan kondisi pengujian.
+1. Uji AM2301 dan bandingkan suhu/kelembapannya dengan alat ukur referensi pada lokasi yang sama.
+2. Uji modul pH tanpa menghubungkan ke sistem lain.
+3. Ukur tegangan PO terhadap GND.
+4. Uji TDS sesuai antarmuka modul.
+5. Uji flow sensor dengan air mengalir dan hitung pulsa.
+6. Uji PZEM pada instalasi AC yang aman oleh teknisi kompeten.
+7. Catat hasil dan kondisi pengujian.
 
 **Output:** setiap sensor dapat dibaca secara mandiri.
 
@@ -1000,6 +1030,8 @@ Jangan menyimpulkan bahwa dosing meningkatkan hasil tanaman hanya dari satu tana
 | plant_stage | vegetative |
 | pH | 6,1 |
 | TDS_ppm | 900 |
+| air_temperature_c | 27,5 (contoh) |
+| air_humidity_rh | 70 (contoh) |
 | TDS_scale | 500 atau 700 |
 | flow_l_min | hasil kalibrasi sensor |
 | pump_status | ON/OFF |
@@ -1015,7 +1047,7 @@ Data contoh pada tabel skenario hanya ilustrasi alur, bukan hasil pengukuran pen
 ## 15.7 Kriteria keberhasilan pengujian pertama
 
 Pengujian awal dinyatakan berhasil secara teknis jika:
-1. Semua sensor yang digunakan dapat dibaca dan dikalibrasi.
+1. Semua sensor yang digunakan dapat dibaca dan diuji; sensor pH/TDS dikalibrasi sesuai prosedur, sedangkan AM2301 diverifikasi terhadap alat ukur referensi.
 2. Data dari dua ESP32 masuk ke Raspberry Pi 5 melalui jaringan lokal.
 3. Dashboard menampilkan data aktual dan timestamp.
 4. Data historis tersimpan dan dapat ditampilkan sebagai grafik.
