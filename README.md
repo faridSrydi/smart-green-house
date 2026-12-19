@@ -146,8 +146,9 @@ Pembagian kerja yang disarankan:
 ### ESP32 #1 — Water Quality Node
 - Membaca modul pH.
 - Membaca modul TDS.
-- Melakukan penyaringan sederhana (misalnya moving average).
-- Mengirim nilai pH, TDS, status sensor, dan timestamp ke Raspberry Pi.
+- Membaca AM2301/DHT21 untuk suhu udara (°C) dan kelembapan relatif (%RH) di sekitar tanaman.
+- Melakukan penyaringan sederhana (misalnya moving average) pada pembacaan yang sesuai.
+- Mengirim nilai pH, TDS, suhu udara, kelembapan udara, status sensor, dan timestamp ke Raspberry Pi.
 - Tidak mengendalikan pompa.
 
 ### ESP32 #2 — Utility & Dosing Node
@@ -168,41 +169,45 @@ Pembagian kerja yang disarankan:
 ## 4.2 Diagram arsitektur
 
 ```text
-        PROBE pH E201-C
-               |
-        Modul PH-Sensor
-               |
-               v
-       +----------------+
-       |    ESP32 #1    |
-       | Water Quality  |
-       +----------------+
-          | Wi-Fi / MQTT
-          |
-          v
-+--------------------------------------+
-|            RASPBERRY PI 5            |
-|                                      |
-|  MQTT Broker (Mosquitto)             |
-|  Backend / Flow (Node-RED)           |
-|  Database (SQLite / InfluxDB)        |
-|  Dashboard (Node-RED Dashboard)      |
-|  Alarm + aturan dosing               |
-+--------------------------------------+
-          ^                 |
-          | Wi-Fi / MQTT    | Perintah dosing
-          |                 v
-       +--------------------------+
-       |         ESP32 #2         |
-       | Flow + PZEM + Pump       |
-       +--------------------------+
-          ^       ^         |
-          |       |         v
-      YF-S201   PZEM     MOSFET/Driver
-      Flow      AC           |
-      Sensor   Meter         v
-                         Pompa dosing
+      PROBE pH E201-C       PROBE TDS             AM2301 / DHT21
+             |                  |                       |
+      Modul PH-Sensor     Modul TDS V1.0          Suhu & Kelembapan
+             |                  |                    Udara
+             |                  |                       |
+             v                  v                       v
+       +----------------------------------------------------+
+       |                    ESP32 #1                       |
+       |                Water Quality Node                 |
+       |       pH + TDS + Suhu Udara + Kelembapan Udara     |
+       +----------------------------------------------------+
+                              | Wi-Fi / MQTT
+                              |
+                              v
++----------------------------------------------------------+
+|                     RASPBERRY PI 5                       |
+|                                                          |
+|  MQTT Broker (Mosquitto)                                 |
+|  Backend / Flow (Node-RED)                               |
+|  Database (SQLite / InfluxDB)                            |
+|  Dashboard (Node-RED Dashboard)                          |
+|  Alarm + aturan dosing                                   |
++----------------------------------------------------------+
+                              ^                 |
+                              | Wi-Fi / MQTT    | Perintah dosing
+                              |                 v
+                       +--------------------------+
+                       |         ESP32 #2         |
+                       |     Flow + PZEM + Pump   |
+                       +--------------------------+
+                          ^       ^         |
+                          |       |         v
+                       YF-S201  PZEM     MOSFET/Driver
+                        Flow     AC           |
+                       Sensor   Meter         v
+                                          Pompa dosing
 ```
+
+**Alur data ESP32 #1:** modul pH dan TDS mengirim data kualitas larutan, sedangkan AM2301 mengirim suhu serta kelembapan udara di sekitar tanaman. Ketiga data sensor tersebut diteruskan melalui Wi-Fi/MQTT ke Raspberry Pi 5. AM2301 tidak dicelupkan ke tandon dan tidak mengukur suhu air.
 
 Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry Pi tidak harus terhubung ke internet agar dashboard lokal dan MQTT berjalan. Untuk akses dari luar jaringan rumah/lab, diperlukan pengaturan jaringan tambahan; itu bukan bagian dari rancangan dasar ini.
 
@@ -400,6 +405,8 @@ Contoh payload kualitas air:
 {
   "ph": 6.8,
   "tds_ppm": 245,
+  "air_temperature_c": 27.4,
+  "air_humidity_rh": 72.5,
   "sensor_ok": true
 }
 ```
@@ -685,7 +692,7 @@ Ketentuan minimum:
 **Output:** pompa dapat dikendalikan secara aman.
 
 ## Tahap 4 — Firmware ESP32
-- ESP32 #1: baca pH dan TDS, kalibrasi, filter, kirim MQTT.
+- ESP32 #1: baca pH, TDS, dan AM2301; kalibrasi pH/TDS, verifikasi suhu/kelembapan AM2301, filter pembacaan, lalu kirim MQTT.
 - ESP32 #2: baca flow dan PZEM, kendalikan pompa, terima MQTT.
 - Tambahkan status online/offline dan watchdog.
 - Uji setiap node tanpa dashboard terlebih dahulu.
