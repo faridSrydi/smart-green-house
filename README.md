@@ -1,6 +1,8 @@
 # Panduan Lengkap Sistem Monitoring Kualitas Air dan Dosing Otomatis
 ## Arsitektur 2 ESP32 + Raspberry Pi 5 sebagai server lokal
 
+**Pembagian final:** ESP32 #1 menangani seluruh sistem kualitas air, flow, dan kendali pompa dosing; ESP32 #2 khusus membaca PZEM untuk monitoring listrik; Raspberry Pi 5 menjadi server lokal dan dashboard.
+
 > **Status dokumen:** rancangan kerja awal berdasarkan komponen dan foto yang sudah dibahas. Bagian yang belum bisa dipastikan dari foto diberi tanda **PERLU VERIFIKASI**. Jangan langsung menyalakan seluruh rangkaian sebelum verifikasi pin, tegangan, dan tipe modul.
 
 ---
@@ -9,12 +11,13 @@
 
 Alat ini adalah **sistem pemantauan kualitas air, pemantauan aliran, pemantauan konsumsi listrik, dan pemberian cairan dosis secara terkontrol**.
 
-Sistem membaca kondisi air melalui sensor pH dan TDS. Sensor aliran mengukur apakah air benar-benar mengalir. PZEM mengukur parameter listrik pada peralatan AC yang dipantau. Jika kondisi tertentu membutuhkan koreksi, Raspberry Pi dapat mengirim perintah ke ESP32 untuk mengaktifkan pompa dosing peristaltik selama durasi tertentu.
+Sistem membaca kondisi air melalui satu sensor pH dan **dua sensor TDS yang masing-masing memiliki probe sendiri**. AM2301 memantau suhu dan kelembapan udara. Flow sensor memantau aliran air. ESP32 #1 menangani sensor kualitas air, flow sensor, serta driver pompa-pompa dosing. ESP32 #2 hanya membaca PZEM-004T untuk monitoring listrik AC. Raspberry Pi 5 menerima data dari kedua ESP32, menyimpan histori, dan menyajikan dashboard. Perintah dosing dari dashboard diteruskan Raspberry Pi ke ESP32 #1; pompa tetap memiliki timeout dan pengaman lokal.
 
 Semua data dikirim ke **Raspberry Pi 5 yang menjadi server lokal**. Dashboard dibuka melalui jaringan lokal (Wi-Fi/LAN), sehingga sistem tidak membutuhkan cloud untuk fungsi utamanya.
 
 Contoh penggunaan:
-- Memantau pH dan TDS air pada wadah/tangki.
+- Memantau pH dan dua pembacaan TDS (TDS 1 dan TDS 2) pada wadah/titik sampel.
+- Memantau suhu dan kelembapan udara menggunakan AM2301.
 - Melihat apakah air sedang mengalir dan berapa debitnya.
 - Melihat tegangan, arus, daya, energi, frekuensi, serta faktor daya dari jalur AC yang dipantau PZEM.
 - Menjalankan pompa dosing untuk menambahkan cairan koreksi dalam jumlah kecil.
@@ -27,21 +30,22 @@ Contoh penggunaan:
 Bayangkan ada satu tangki air.
 
 1. Probe pH dicelupkan ke air dan mengirim sinyal ke modul pengondisi pH.
-2. Probe TDS dicelupkan ke sampel air dan modul TDS menghasilkan data konsentrasi zat terlarut.
-3. ESP32 pertama membaca sensor kualitas air.
-4. Air melewati flow sensor YF-S201. Sensor menghasilkan pulsa saat air mengalir.
-5. ESP32 kedua menghitung pulsa flow sensor dan membaca data PZEM melalui UART.
-6. Raspberry Pi 5 menerima data dari kedua ESP32 melalui MQTT.
-7. Server menyimpan data dan menampilkan dashboard.
-8. Jika mode otomatis diaktifkan dan aturan dosing terpenuhi, server mengirim perintah ke ESP32 kedua.
-9. ESP32 kedua mengendalikan MOSFET/driver untuk menyalakan pompa peristaltik selama durasi yang telah ditentukan.
-10. Setelah durasi selesai, pompa dimatikan. Data sebelum dan sesudah dosing tetap direkam.
+2. Probe TDS 1 dan probe TDS 2 masing-masing terhubung ke modul TDS sendiri dan dibaca secara terpisah.
+3. AM2301 mengukur suhu dan kelembapan udara di sekitar instalasi.
+4. ESP32 pertama membaca pH, kedua kanal TDS, serta AM2301.
+5. Flow sensor YF-S201 mengirim pulsa ke ESP32 #1 untuk memantau aliran air.
+6. ESP32 #2 membaca PZEM-004T melalui UART dan mengirim data listrik.
+7. ESP32 #1 membaca sensor kualitas air dan mengendalikan pompa dosing melalui driver MOSFET.
+8. Kedua ESP32 mengirim data melalui Wi-Fi/MQTT ke Raspberry Pi 5.
+9. Raspberry Pi menyimpan data dan menampilkan dashboard.
+10. Jika operator memberi perintah dosing dari dashboard, Raspberry Pi meneruskannya ke ESP32 #1. Pada mode otomatis, aturan yang sudah divalidasi juga dapat meminta ESP32 #1 melakukan dosing.
+11. ESP32 #1 memeriksa interlock, menjalankan pompa sesuai durasi lokal yang dibatasi, mematikannya, menunggu pencampuran, lalu membaca ulang sensor.
 
 Contoh simulasi:
 - pH terbaca 5,8.
 - Batas bawah target disetel 6,5.
 - Dashboard memberi status **pH rendah**.
-- Jika mode otomatis aktif, sistem mengirim perintah dosing sesuai aturan yang sudah dikonfigurasi.
+- Jika mode otomatis aktif, Raspberry Pi mengirim permintaan dosing ke ESP32 #1 setelah aturan profil terpenuhi; ESP32 #1 tetap memeriksa ulang sensor, flow, batas dosis, dan timeout lokal sebelum pompa menyala.
 - Pompa menyala, misalnya 3 detik, lalu mati.
 - Sensor membaca ulang air setelah waktu pencampuran.
 - Dashboard menampilkan nilai pH terbaru dan catatan aktivitas pompa.
@@ -54,35 +58,23 @@ Angka di atas hanya contoh simulasi, bukan rekomendasi dosis kimia. Jenis cairan
 
 | No. | Komponen | Fungsi | Catatan |
 |---|---|---|---|
-| 1 | ESP32 #1 | Akuisisi sensor kualitas air | Membaca pH dan TDS; dapat membaca sensor suhu jika modulnya tersedia |
-| 2 | ESP32 #2 | Akuisisi aliran/listrik dan kendali pompa | Membaca flow sensor dan PZEM; mengendalikan pompa melalui driver |
+| 1 | ESP32 #1 (ESP32 DevKit V1 30-pin) | Water Quality, Flow & Dosing Controller | Membaca pH, TDS 1, TDS 2, AM2301, YF-S201, dan mengendalikan driver pompa dosing |
+| 2 | ESP32 #2 (tipe board perlu dikonfirmasi) | Electrical Monitoring Node | Khusus membaca PZEM-004T V4.0; tidak mengendalikan pompa dosing |
 | 3 | Raspberry Pi 5 | Server lokal | Menjalankan MQTT, database, backend, dan dashboard |
-| 4 | AM2301 / DHT21 | Mengukur suhu dan kelembapan udara di sekitar tanaman | Sensor digital; hubungkan ke ESP32 #1. Tidak mengukur suhu air |
-| 5 | Elektroda pH E201-C BNC | Mengukur pH air | Probe saja; wajib dipasangkan dengan modul pengondisi sinyal pH |
-| 6 | Modul PH-Sensor | Mengolah sinyal elektroda pH | Foto menunjukkan 6 pin: TO, DO, PO, G, G, V+; pastikan urutan dari tulisan PCB |
-| 7 | Modul TDS Meter V1.0 + probe | Mengukur TDS | Perlu verifikasi tipe antarmuka dan pin konektornya |
+| 4 | Elektroda pH E201-C BNC | Mengukur pH air | Probe saja; wajib dipasangkan dengan modul pengondisi sinyal pH |
+| 5 | Modul PH-Sensor | Mengolah sinyal elektroda pH | Foto menunjukkan 6 pin: TO, DO, PO, G, G, V+; pastikan urutan dari tulisan PCB |
+| 6 | 2 × Modul TDS Meter V1.0 + 2 probe terpisah | Mengukur TDS pada dua kanal/titik/sampel | Masing-masing modul memakai probe sendiri; antarmuka dan pin tetap perlu diverifikasi |
+| 7 | AM2301 / DHT21 | Mengukur suhu dan kelembapan udara | Sensor udara, bukan sensor suhu air |
 | 8 | PZEM-004T V4.0 + CT | Mengukur parameter listrik AC | Foto spesifikasi menyebut UART TTL 9600 bps, 80–260 VAC, hingga 100 A; pastikan varian dan wiring terminal |
 | 9 | Flow sensor YF-S201 | Menghasilkan pulsa sesuai aliran air | Label menunjukkan 3,5–24 VDC dan rentang 1–30 L/menit |
-| 10 | Pompa peristaltik dosing DC | Menambahkan cairan dosis | Listing menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit |
-| 11 | MOSFET logic-level / driver DC | Sakelar elektronik pompa | Pilih modul yang benar-benar cocok untuk logika 3,3 V dan arus motor |
+| 10 | Pompa peristaltik dosing DC (jumlah sesuai jenis cairan) | Menambahkan cairan dosis | Setiap cairan yang dikendalikan terpisah memerlukan pompa dan jalur selang sendiri; listing unit menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit |
+| 11 | MOSFET logic-level / driver DC (satu kanal per pompa) | Sakelar elektronik setiap pompa | Pilih modul yang benar-benar cocok untuk logika 3,3 V dan arus motor |
 | 12 | Catu daya DC pompa | Menyuplai pompa | Gunakan catu 6 V yang stabil sesuai spesifikasi pompa |
 | 13 | Catu daya ESP32 dan sensor | Menyuplai rangkaian logika | 5 V/3,3 V sesuai modul; jangan mengambil arus pompa dari pin ESP32 |
 | 14 | Selang, fitting, wadah/tangki | Jalur cairan dan tempat pengujian | Pastikan bahan selang kompatibel dengan cairan |
 | 15 | Kabel, terminal, konektor, box | Perakitan | Pisahkan kabel AC dari rangkaian tegangan rendah |
 
 ## 3.2 Komponen yang terlihat pada foto
-
-### A. Sensor AM2301 (DHT21)
-AM2301 adalah sensor digital untuk mengukur **suhu udara (°C)** dan **kelembapan relatif udara (%RH)** di sekitar tanaman. Sensor ini menjadi pemantau lingkungan budidaya pakcoy, bukan pengukur suhu larutan nutrisi.
-
-- Tempatkan sensor di area tajuk tanaman, terlindung dari hujan/percikan dan sinar matahari langsung.
-- Beri ventilasi di sekitar sensor; jangan menutupnya rapat di dalam box kedap.
-- Gunakan catu 3,3 V yang sesuai dengan modul/sensor dan hubungkan GND bersama ESP32.
-- Jika berupa sensor telanjang tanpa modul, umumnya diperlukan resistor pull-up sekitar 4,7–10 kΩ antara DATA dan 3,3 V. Periksa breakout yang digunakan karena beberapa modul sudah memiliki resistor tersebut.
-- AM2301/DHT21 memiliki laju pembacaan relatif lambat; beri jeda sesuai datasheet/library (umumnya sekitar 2 detik atau lebih) dan jangan membaca terus-menerus setiap beberapa milidetik.
-
-**Catatan:** pembacaan AM2301 tidak boleh disebut suhu air. Jika suhu air tandon diperlukan, tambahkan sensor terpisah seperti DS18B20 waterproof.
-
 
 ### A. Elektroda pH E201-C BNC
 Elektroda ini adalah bagian sensor yang bersentuhan dengan sampel air. Kabel BNC menghubungkannya ke modul PH-Sensor. **Jangan sambungkan elektroda BNC langsung ke GPIO ESP32.** Sinyalnya sangat kecil dan memerlukan rangkaian pengondisi sinyal.
@@ -104,7 +96,7 @@ Nama TO/DO/PO umum ditemukan pada modul pH sejenis, tetapi **jangan menganggap s
 ### C. Modul TDS Meter V1.0
 Foto menunjukkan papan bertuliskan **TDS Meter V1.0**, probe TDS, dan konektor. Listing yang ditunjukkan menyebut papan adaptor bekerja pada 3,3–5,5 V dan keluaran 0–2,3 V. Namun foto belum cukup untuk memastikan apakah versi yang dimiliki mengeluarkan sinyal analog, UART, atau susunan pin tertentu.
 
-**Jangan menebak pin konektor TDS.** Sebelum wiring final, perlu foto sisi depan dan belakang yang fokus pada tulisan pin/konektor, atau tautan/datasheet produk yang tepat. Jika keluarannya analog 0–2,3 V, keluaran itu dapat dibaca ADC ESP32 setelah GND disatukan. Jika antarmukanya digital, gunakan protokol sesuai modul.
+**Jangan menebak pin konektor TDS.** Sebelum wiring final, perlu foto sisi depan dan belakang yang fokus pada tulisan pin/konektor, atau tautan/datasheet produk yang tepat. Jika keluarannya analog 0–2,3 V, keluaran itu dapat dibaca ADC ESP32 setelah GND disatukan. Jika antarmukanya digital, gunakan protokol sesuai modul. Jika kedua modul yang dimiliki sama-sama TDS Meter V1.0, perlakukan keduanya sebagai dua kanal independen: satu probe selalu dipasangkan dengan modulnya sendiri. Jangan menyatukan dua keluaran OUT pada satu GPIO.
 
 ### D. PZEM-004T V4.0
 Dari spesifikasi listing yang ditunjukkan:
@@ -116,7 +108,7 @@ Dari spesifikasi listing yang ditunjukkan:
 - Komunikasi: UART TTL, 9600 bps, 8N1.
 - Resolusi yang dicantumkan: tegangan 0,1 V; arus 0,001 A; daya 0,1 W; energi 1 Wh.
 
-PZEM dipakai untuk memantau **jalur listrik AC/peralatan yang diukur**, bukan untuk mengukur tegangan DC pompa dosing. Pastikan tipe terminal PZEM dan CT sesuai unit yang dibeli.
+PZEM pada ESP32 #2 dipakai untuk memantau **jalur listrik AC/peralatan yang diukur**, bukan untuk mengukur tegangan DC pompa dosing. Jika konsumsi pompa DC 6 V ingin diukur secara terpisah, diperlukan sensor arus/tegangan DC seperti INA219/INA226 dan integrasi tambahan; itu bukan fungsi PZEM. Pastikan tipe terminal PZEM dan CT sesuai unit yang dibeli.
 
 ### E. Flow sensor YF-S201
 Label pada foto menyebut:
@@ -141,73 +133,69 @@ Pompa ini adalah **pompa dosing**, bukan flow sensor. Pompa memindahkan cairan d
 
 ## 4.1 Pembagian tugas dua ESP32
 
-Pembagian kerja yang disarankan:
+Pembagian kerja final yang digunakan dalam dokumen ini:
 
-### ESP32 #1 — Water Quality Node
-- Membaca modul pH.
-- Membaca modul TDS.
-- Membaca AM2301/DHT21 untuk suhu udara (°C) dan kelembapan relatif (%RH) di sekitar tanaman.
-- Melakukan penyaringan sederhana (misalnya moving average) pada pembacaan yang sesuai.
-- Mengirim nilai pH, TDS, suhu udara, kelembapan udara, status sensor, dan timestamp ke Raspberry Pi.
-- Tidak mengendalikan pompa.
-
-### ESP32 #2 — Utility & Dosing Node
+### ESP32 #1 — Water Quality, Flow & Dosing Controller
+- Membaca satu modul pH, dua modul TDS independen, dan AM2301.
 - Menghitung pulsa flow sensor YF-S201.
-- Membaca PZEM-004T melalui UART.
-- Menerima perintah dosing dari Raspberry Pi.
-- Mengendalikan pompa peristaltik melalui MOSFET/driver.
-- Memiliki batas waktu maksimum pompa menyala dan kondisi fail-safe.
+- Mengendalikan setiap pompa dosing melalui kanal driver/MOSFET tersendiri (jumlah kanal mengikuti jumlah pompa yang benar-benar dipasang).
+- Menerima perintah dosing dari Raspberry Pi melalui MQTT.
+- Memiliki timeout lokal, interlock, watchdog, dan kondisi fail-safe; pompa harus OFF saat boot/reset atau sensor tidak valid.
+- Mengirim pembacaan sensor, flow, status setiap pompa, dan status node ke Raspberry Pi.
+
+### ESP32 #2 — Electrical Monitoring Node
+- Khusus membaca PZEM-004T V4.0 melalui UART TTL.
+- Mengirim tegangan, arus, daya aktif, energi, frekuensi, faktor daya, dan status komunikasi ke Raspberry Pi.
+- Tidak mengendalikan pompa dosing dan tidak membaca sensor kualitas air.
+- Jika ESP32 #2 atau PZEM offline, monitoring kualitas air dan kontrol lokal ESP32 #1 tetap dapat berjalan.
 
 ### Raspberry Pi 5 — Local Server
 - Menjalankan broker MQTT (Mosquitto).
 - Menjalankan backend/flow logic (misalnya Node-RED).
 - Menyimpan data (misalnya SQLite untuk awal; InfluxDB jika ingin time-series lebih serius).
 - Menyajikan dashboard melalui browser di jaringan lokal.
-- Menjalankan aturan alarm dan dosing.
+- Mengelola profil tanaman, target, alarm, dan aturan/rekomendasi dosing.
+- Meneruskan permintaan dosing ke ESP32 #1; ESP32 #1 wajib memvalidasi ulang interlock dan menjalankan timeout secara lokal.
 - Menyimpan log perintah pompa dan hasil sensor.
 
 ## 4.2 Diagram arsitektur
 
 ```text
-      PROBE pH E201-C       PROBE TDS             AM2301 / DHT21
-             |                  |                       |
-      Modul PH-Sensor     Modul TDS V1.0          Suhu & Kelembapan
-             |                  |                    Udara
-             |                  |                       |
-             v                  v                       v
-       +----------------------------------------------------+
-       |                    ESP32 #1                       |
-       |                Water Quality Node                 |
-       |       pH + TDS + Suhu Udara + Kelembapan Udara     |
-       +----------------------------------------------------+
+ PROBE pH       PROBE TDS 1       PROBE TDS 2       AM2301       YF-S201
+    |               |                 |               |             |
+ Modul pH       Modul TDS #1      Modul TDS #2       Sensor      Flow sensor
+    |               |                 |               |             |
+    +---------------+-----------------+---------------+-------------+
+                                    |
+                                    v
+                      +----------------------------+
+                      |          ESP32 #1           |
+                      | Water Quality + Flow +      |
+                      | Dosing Controller           |
+                      | pH, TDS1, TDS2, AM2301      |
+                      | Flow + pump driver outputs |
+                      +----------------------------+
                               | Wi-Fi / MQTT
-                              |
                               v
-+----------------------------------------------------------+
-|                     RASPBERRY PI 5                       |
-|                                                          |
-|  MQTT Broker (Mosquitto)                                 |
-|  Backend / Flow (Node-RED)                               |
-|  Database (SQLite / InfluxDB)                            |
-|  Dashboard (Node-RED Dashboard)                          |
-|  Alarm + aturan dosing                                   |
-+----------------------------------------------------------+
-                              ^                 |
-                              | Wi-Fi / MQTT    | Perintah dosing
-                              |                 v
-                       +--------------------------+
-                       |         ESP32 #2         |
-                       |     Flow + PZEM + Pump   |
-                       +--------------------------+
-                          ^       ^         |
-                          |       |         v
-                       YF-S201  PZEM     MOSFET/Driver
-                        Flow     AC           |
-                       Sensor   Meter         v
-                                          Pompa dosing
-```
++----------------------------------------------------------------+
+|                       RASPBERRY PI 5                            |
+| MQTT (Mosquitto) | Node-RED | Database | Dashboard | Alarm       |
+| Plant Profile Management | Dosing command & activity log        |
++----------------------------------------------------------------+
+                              ^
+                              | Wi-Fi / MQTT
+                      +----------------------------+
+                      |          ESP32 #2           |
+                      | Electrical Monitoring      |
+                      | PZEM-004T V4.0 only         |
+                      +----------------------------+
+                              ^
+                              |
+                         PZEM-004T
+                       AC energy meter
 
-**Alur data ESP32 #1:** modul pH dan TDS mengirim data kualitas larutan, sedangkan AM2301 mengirim suhu serta kelembapan udara di sekitar tanaman. Ketiga data sensor tersebut diteruskan melalui Wi-Fi/MQTT ke Raspberry Pi 5. AM2301 tidak dicelupkan ke tandon dan tidak mengukur suhu air.
+ESP32 #1 GPIO outputs -> Driver/MOSFET per pump -> Pompa dosing
+```
 
 Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry Pi tidak harus terhubung ke internet agar dashboard lokal dan MQTT berjalan. Untuk akses dari luar jaringan rumah/lab, diperlukan pengaturan jaringan tambahan; itu bukan bagian dari rancangan dasar ini.
 
@@ -223,20 +211,11 @@ Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry P
 6. Pisahkan jalur AC 220 V dari rangkaian ESP32, sensor, dan kabel sinyal.
 7. PZEM terhubung ke sistem AC berbahaya. Pemasangan terminal AC/CT harus dilakukan oleh orang yang kompeten, dengan enclosure tertutup dan proteksi yang sesuai. Jangan merakit bagian AC di breadboard.
 
-## 5.2 Wiring ESP32 #1 — pH, TDS, dan AM2301
+## 5.2 Wiring ESP32 #1 — pH, dua TDS, dan AM2301
 
-Tambahan wiring AM2301 (contoh pin untuk ESP32 klasik; sesuaikan bila board yang dipakai ESP32-C3 atau varian lain):
+Board yang dikonfirmasi untuk ESP32 #1 adalah **ESP32 DevKit V1 30-pin (ESP32 klasik)**. Rancangan GPIO berikut menggunakan kanal ADC1 agar pembacaan analog tidak berbenturan dengan penggunaan Wi-Fi. Pin ADC tetap hanya menerima tegangan dalam rentang aman board (maksimum sekitar 3,3 V; jangan mengandalkan toleransi lebih).
 
-| AM2301 | ESP32 #1 | Keterangan |
-|---|---|---|
-| VCC | 3V3 | Gunakan tegangan sesuai label/datasheet modul |
-| GND | GND | Ground bersama |
-| DATA | GPIO27 (contoh) | Pin digital; gunakan pull-up 4,7–10 kΩ ke 3,3 V jika belum tersedia pada modul |
-
-Jangan menganggap GPIO27 wajib. Pastikan pin tersebut tersedia pada board dan tidak dipakai fungsi lain. Hindari memberi pull-up DATA ke 5 V karena GPIO ESP32 tidak toleran terhadap logika 5 V.
-
-
-Rancangan pin sementara:
+Rancangan pin:
 
 | Perangkat | Pin perangkat | ESP32 #1 | Keterangan |
 |---|---|---|---|
@@ -245,11 +224,19 @@ Rancangan pin sementara:
 | Modul pH | PO | GPIO34 / ADC | Hanya setelah dipastikan tegangan PO tidak melebihi 3,3 V |
 | Modul pH | DO | Tidak disambungkan | Opsional untuk alarm ambang digital |
 | Modul pH | TO | Tidak disambungkan | Fungsi dan level belum diverifikasi |
-| TDS V1.0 | VCC | Sesuai spesifikasi modul | Listing menyebut 3,3–5,5 V |
-| TDS V1.0 | GND | GND | Ground bersama |
-| TDS V1.0 | OUT/analog (jika ada) | GPIO35 / ADC | Hanya jika versi modul benar-benar analog dan tegangan maksimum aman |
+| TDS 1 V1.0 | VCC | Sesuai spesifikasi modul | Listing menyebut 3,3–5,5 V; cek unit aktual |
+| TDS 1 V1.0 | GND | GND | Ground bersama |
+| TDS 1 V1.0 | OUT/analog (jika ada) | GPIO35 / ADC1 | Hanya jika modul benar-benar mengeluarkan analog dan levelnya aman |
+| TDS 2 V1.0 | VCC | Sesuai spesifikasi modul | Catu sesuai spesifikasi unit kedua |
+| TDS 2 V1.0 | GND | GND | Ground bersama |
+| TDS 2 V1.0 | OUT/analog (jika ada) | GPIO32 / ADC1 | Hanya jika modul benar-benar mengeluarkan analog dan levelnya aman |
+| AM2301 | VCC | Sesuai spesifikasi sensor | Umumnya 3,3–5 V; periksa versi modul |
+| AM2301 | GND | GND | Ground bersama |
+| AM2301 | DATA | GPIO27 | Gunakan pull-up data jika versi sensor bare memerlukannya; modul breakout mungkin sudah memilikinya |
 
-**Catatan penting TDS:** GPIO35 hanya contoh pin ADC untuk ESP32 klasik. Pada ESP32-C3, pemetaan pin ADC berbeda. Sesuaikan dengan tipe board yang benar-benar digunakan. Jangan gunakan tabel ini untuk menyambungkan konektor TDS yang belum diketahui labelnya.
+**Catatan penting TDS:** GPIO35 untuk TDS 1 dan GPIO32 untuk TDS 2 adalah alokasi ADC1 pada ESP32 DevKit V1 30-pin. Alokasi ini berlaku jika keluaran kedua modul berupa sinyal analog. Tetap identifikasi label VCC, GND, dan OUT pada masing-masing papan; jangan menebak urutan pin konektor. Jika keluaran salah satu modul digital/UART, jangan sambungkan ke pin ADC—ikuti antarmuka modul tersebut. Ukur OUT terhadap GND sebelum disambungkan dan pastikan tidak melebihi batas GPIO.
+
+**Catatan AM2301:** AM2301 adalah sensor suhu dan kelembapan udara. Sensor ini tidak mengukur suhu larutan/tandon. Jika suhu air dibutuhkan, tambahkan sensor tahan air seperti DS18B20 sebagai kanal terpisah.
 
 ### Pemeriksaan awal pH
 - Sambungkan probe BNC ke konektor BNC modul pH.
@@ -261,14 +248,20 @@ Rancangan pin sementara:
 
 Jangan menganggap nilai ADC mentah sama dengan nilai pH. Diperlukan kalibrasi.
 
-### Pemeriksaan awal TDS
-- Pastikan probe terhubung ke port probe yang benar.
-- Periksa label konektor output papan.
-- Kalibrasi menggunakan larutan standar TDS/EC sesuai petunjuk modul.
-- Hindari mengukur dalam wadah logam atau dekat sumber gangguan listrik.
-- Jangan menaruh probe TDS dan probe pH saling bersentuhan.
+### Pemeriksaan awal TDS 1 dan TDS 2
+- Pastikan setiap probe terhubung ke modul pasangannya sendiri. Jangan menukar koneksi probe saat pengujian awal.
+- Periksa label konektor output pada kedua papan secara terpisah.
+- Uji satu modul pada satu waktu, lalu uji keduanya bersamaan untuk melihat kemungkinan gangguan silang.
+- Kalibrasi TDS 1 dan TDS 2 secara independen menggunakan larutan standar yang sesuai. Simpan faktor/offset kalibrasi masing-masing.
+- Untuk membandingkan dua probe, celupkan keduanya ke sampel homogen yang sama setelah kalibrasi; catat selisih pembacaan.
+- Hindari wadah logam atau sumber gangguan listrik dan jangan biarkan probe saling bersentuhan.
 
-## 5.3 Wiring ESP32 #2 — flow sensor
+### Pemeriksaan awal AM2301
+- Pastikan VCC, GND, dan DATA sesuai label modul.
+- Baca suhu (°C) dan kelembapan relatif (%RH) dengan interval yang sesuai protokol sensor; jangan polling terlalu cepat.
+- Bandingkan hasil dengan alat ukur suhu/kelembapan pembanding jika tersedia.
+
+## 5.3 Wiring ESP32 #1 — flow sensor YF-S201
 
 Rancangan untuk YF-S201:
 
@@ -276,7 +269,7 @@ Rancangan untuk YF-S201:
 |---|---|
 | Merah | Catu DC sesuai sensor (misalnya 5 V jika sesuai unit) |
 | Hitam | GND |
-| Kuning | GPIO27 ESP32 #2 melalui pull-up 3,3 V bila diperlukan |
+| Kuning | GPIO33 ESP32 #1 melalui pull-up 3,3 V bila diperlukan |
 
 Catatan:
 - Pastikan keluaran sensor aman untuk GPIO 3,3 V.
@@ -292,7 +285,7 @@ debit_L_per_menit = (jumlah_pulsa / faktor_pulsa_per_liter) / waktu_detik * 60
 volume_L = total_pulsa / faktor_pulsa_per_liter
 ```
 
-## 5.4 Wiring ESP32 #2 — PZEM-004T V4.0
+## 5.4 Wiring ESP32 #2 — PZEM-004T V4.0 (khusus monitoring listrik)
 
 Untuk sisi komunikasi TTL, rancangan UART sementara:
 
@@ -313,9 +306,9 @@ Sisi pengukuran AC:
 - Gunakan sekering/proteksi, enclosure, strain relief, dan isolasi yang benar.
 - Jika belum berpengalaman dengan listrik PLN, minta teknisi kompeten memasang sisi AC.
 
-## 5.5 Wiring pompa peristaltik 6 V
+## 5.5 Wiring pompa dosing 6 V pada ESP32 #1
 
-Pompa tidak boleh langsung dihubungkan ke GPIO.
+Pompa-pompa dosing (misalnya pH Up, pH Down, dan nutrisi) dikendalikan oleh ESP32 #1. Setiap pompa harus memiliki kanal MOSFET/driver sendiri agar cairan berbeda tidak tercampur melalui satu jalur. Jumlah pompa dan kanal driver final mengikuti jumlah pompa yang benar-benar dibeli. Pompa tidak boleh langsung dihubungkan ke GPIO.
 
 Rangkaian low-side MOSFET yang disarankan:
 
@@ -330,13 +323,13 @@ Rangkaian low-side MOSFET yang disarankan:
                                                    |
                                                   GND
 
-ESP32 #2 GPIO26 ---- resistor gate 100-220 ohm ---- Gate MOSFET
+ESP32 #1 GPIO25 ---- resistor gate 100-220 ohm ---- Gate MOSFET (contoh kanal pompa 1)
                                                 |
                                            pulldown 10k
                                                 |
                                                GND
 
-GND catu 6 V ------------------------------- GND ESP32 #2
+GND catu 6 V ------------------------------- GND ESP32 #1
 ```
 
 Tambahkan diode flyback pada motor DC jika belum ada proteksi internal:
@@ -347,36 +340,41 @@ Gunakan MOSFET logic-level yang dapat aktif penuh dengan gate 3,3 V, atau modul 
 
 Tambahkan sekering pada jalur suplai pompa sesuai arus aktual dan gunakan catu 6 V yang mampu memasok arus start motor. Listing 300 mA adalah angka nominal; ukur arus aktual ketika pompa berjalan dan saat mulai berputar.
 
+Tambahkan kanal driver tambahan pada GPIO output yang aman dan belum dipakai, misalnya GPIO26, GPIO14, atau GPIO13, setelah memeriksa keseluruhan rangkaian dan menghindari pin strapping/konflik board. Satu GPIO hanya mengendalikan satu input driver; jangan menghubungkan motor langsung ke GPIO. Untuk setiap pompa, gunakan catu dan proteksi motor yang sesuai.
+
 ## 5.6 Ringkasan pin sementara
+
+Contoh alokasi output dosing ESP32 #1 jika diperlukan hingga empat kanal: GPIO25 untuk kanal 1, GPIO26 untuk kanal 2, GPIO14 untuk kanal 3, dan GPIO13 untuk kanal 4. Gunakan hanya sebanyak jumlah pompa yang benar-benar dipasang. Pastikan seluruh pin bebas dari konflik dengan perangkat lain dan lakukan uji kondisi OFF saat boot. Hindari pin strapping ESP32 klasik untuk kendali pompa.
 
 | Board | GPIO | Fungsi |
 |---|---:|---|
-| ESP32 #1 | GPIO34 | Analog pH PO (ESP32 klasik; sesuaikan board) |
-| ESP32 #1 | GPIO35 | Analog TDS (jika modul analog; sesuaikan board) |
-| ESP32 #2 | GPIO27 | Pulsa flow sensor |
-| ESP32 #2 | GPIO16 | RX UART dari TX PZEM (jika pin tersedia pada board) |
-| ESP32 #2 | GPIO17 | TX UART ke RX PZEM (jika pin tersedia pada board) |
-| ESP32 #2 | GPIO26 | Kendali gate MOSFET pompa |
+| ESP32 #1 DevKit V1 30-pin | GPIO34 | Analog pH PO (ADC1) |
+| ESP32 #1 DevKit V1 30-pin | GPIO35 | Analog TDS 1 (ADC1, jika output analog) |
+| ESP32 #1 DevKit V1 30-pin | GPIO32 | Analog TDS 2 (ADC1, jika output analog) |
+| ESP32 #1 DevKit V1 30-pin | GPIO27 | DATA AM2301 |
+| ESP32 #1 DevKit V1 30-pin | GPIO33 | Pulsa YF-S201 (input digital; pull-up 3,3 V bila perlu) |
+| ESP32 #1 DevKit V1 30-pin | GPIO25 | Sinyal kendali driver pompa dosing kanal 1 (contoh) |
+| ESP32 #1 DevKit V1 30-pin | GPIO26 / GPIO14 / GPIO13 | Kanal driver tambahan bila diperlukan; verifikasi konflik/pin boot sebelum dipakai |
+| ESP32 #2 | GPIO16 | RX UART dari TX PZEM (jika tersedia pada board) |
+| ESP32 #2 | GPIO17 | TX UART ke RX PZEM (jika tersedia pada board) |
 
-Tabel pin ini adalah rancangan awal, bukan pinout final. Pastikan tipe board ESP32 yang digunakan. ESP32-C3 tidak memiliki pemetaan GPIO yang sama dengan ESP32 DevKit klasik.
+Mapping sensor ESP32 #1 sudah disesuaikan dengan ESP32 DevKit V1 30-pin. GPIO34, GPIO35, dan GPIO32 adalah input ADC1; GPIO27 untuk AM2301; GPIO33 untuk pulsa flow; GPIO25 sebagai contoh kendali driver pompa pertama. GPIO25, GPIO26, GPIO14, dan GPIO13 adalah contoh kanal output driver yang dapat dipilih sesuai jumlah pompa dan hasil pemeriksaan konflik; bukan berarti harus memakai empat pompa. GPIO16/17 pada ESP32 #2 adalah rancangan UART PZEM sementara dan harus dicocokkan dengan tipe board serta label TTL unit.
 
 # 6. Software yang digunakan
 
 ## 6.1 Pada ESP32
 - Arduino IDE atau PlatformIO.
 - Library MQTT: PubSubClient atau library MQTT sejenis.
-- Library PZEM yang cocok dengan versi V4.0.
-- Library sensor/ADC sesuai modul.
+- Library sensor/ADC sesuai modul pH, TDS, AM2301, dan flow sensor.
+- Library PZEM V4.0 hanya digunakan pada firmware ESP32 #2.
 - NTP tidak wajib untuk operasi lokal; timestamp dapat diberikan server.
 
 Tugas firmware:
 - Membaca sensor secara berkala.
 - Menyaring pembacaan yang berisik.
 - Mengirim JSON melalui MQTT.
-- Menerima perintah pompa.
-- Memastikan pompa mati saat boot/reset.
-- Menolak durasi pompa di atas batas maksimum.
-- Mengirim status pompa: idle/running/done/error.
+- ESP32 #1 menerima perintah dosing, memeriksa interlock, memastikan seluruh pompa OFF saat boot/reset, membatasi durasi, dan mengirim status tiap kanal pompa (idle/running/done/error).
+- ESP32 #2 hanya membaca PZEM dan mengirim telemetri listrik; tidak menerima perintah pompa.
 
 ## 6.2 Pada Raspberry Pi 5
 Komponen software yang disarankan untuk prototipe:
@@ -393,10 +391,10 @@ Untuk tahap pertama, Mosquitto + Node-RED + SQLite/penyimpanan Node-RED sudah cu
 ```text
 water/esp32_1/quality
 water/esp32_1/status
-water/esp32_2/flow
+water/esp32_1/flow
+water/esp32_1/dosing/command
+water/esp32_1/dosing/status
 water/esp32_2/pzem
-water/esp32_2/pump/command
-water/esp32_2/pump/status
 water/system/alarm
 ```
 
@@ -404,18 +402,23 @@ Contoh payload kualitas air:
 ```json
 {
   "ph": 6.8,
-  "tds_ppm": 245,
-  "air_temperature_c": 27.4,
-  "air_humidity_rh": 72.5,
-  "sensor_ok": true
+  "tds_1_ppm": 245,
+  "tds_2_ppm": 251,
+  "air_temp_c": 27.4,
+  "air_humidity_rh": 68.0,
+  "ph_sensor_ok": true,
+  "tds_1_sensor_ok": true,
+  "tds_2_sensor_ok": true,
+  "am2301_sensor_ok": true
 }
 ```
 
-Contoh payload flow:
+Contoh payload flow dari ESP32 #1:
 ```json
 {
   "flow_l_min": 1.25,
-  "volume_l": 8.4
+  "volume_l": 8.4,
+  "flow_sensor_ok": true
 }
 ```
 
@@ -431,23 +434,27 @@ Contoh payload PZEM:
 }
 ```
 
-Contoh perintah pompa:
+Contoh perintah dosing yang diterima ESP32 #1:
 ```json
 {
+  "pump_id": "ph_up",
   "action": "dose",
-  "duration_ms": 3000,
+  "duration_ms": 1000,
   "request_id": "dose-0001"
 }
 ```
 
-Contoh status pompa:
+Contoh status dosing yang dikirim ESP32 #1:
 ```json
 {
+  "pump_id": "ph_up",
   "state": "done",
-  "duration_ms": 3000,
+  "duration_ms": 1000,
   "request_id": "dose-0001"
 }
 ```
+
+Nama `pump_id` hanya contoh. Gunakan ID terpisah untuk setiap pompa yang benar-benar terpasang (misalnya pH Up, pH Down, nutrisi A, nutrisi B). Firmware wajib memvalidasi ID pompa, durasi maksimum, izin mode, status sensor, dan interlock sebelum mengaktifkan driver.
 
 Angka payload hanya contoh format, bukan hasil pengukuran sebenarnya.
 
@@ -457,10 +464,10 @@ Dashboard lokal dapat dibuka melalui browser HP/laptop yang terhubung ke jaringa
 
 ## 7.1 Halaman Overview
 Kartu ringkasan:
-- Suhu udara saat ini (°C).
-- Kelembapan udara saat ini (%RH).
 - pH saat ini.
-- TDS saat ini (ppm).
+- TDS 1 saat ini (ppm).
+- TDS 2 saat ini (ppm).
+- Suhu udara (°C) dan kelembapan udara (%RH).
 - Debit air (L/menit).
 - Volume air terakumulasi (L).
 - Tegangan AC (V).
@@ -468,16 +475,15 @@ Kartu ringkasan:
 - Daya aktif (W).
 - Energi (kWh).
 - Status ESP32 #1 dan ESP32 #2.
-- Status pompa dosing.
+- Status masing-masing pompa dosing dan status keseluruhan sistem.
 
 ## 7.2 Halaman Water Quality
-- Suhu udara (°C) dan kelembapan relatif (%RH) dari AM2301 pada kartu lingkungan atau panel terpisah.
-- Grafik suhu dan kelembapan udara berdasarkan waktu.
-- Status sensor AM2301: normal, data kedaluwarsa, atau sensor error.
 - Gauge/angka pH.
-- Gauge/angka TDS.
-- Grafik pH berdasarkan waktu.
-- Grafik TDS berdasarkan waktu.
+- Gauge/angka TDS 1 dan TDS 2 secara terpisah.
+- Grafik pH, TDS 1, dan TDS 2 berdasarkan waktu.
+- Kartu suhu udara dan kelembapan udara dari AM2301.
+- Grafik suhu/kelembapan udara berdasarkan waktu (opsional).
+- Status sensor dan catatan kalibrasi untuk masing-masing kanal TDS.
 - Rentang target yang dapat diatur.
 - Status: normal, rendah, tinggi, sensor error.
 - Catatan kalibrasi dan tanggal kalibrasi.
@@ -500,26 +506,27 @@ Kartu ringkasan:
 - Status komunikasi PZEM.
 
 ## 7.5 Halaman Dosing Control
-- Tombol **Manual Dose**.
-- Pilihan durasi terbatas.
-- Tombol **Stop**.
-- Status pompa: OFF / RUNNING / DONE / ERROR.
-- Riwayat dosing: waktu, durasi, operator, alasan, hasil pembacaan setelah dosing.
-- Sakelar mode manual/otomatis.
-- Batas maksimum durasi dan jeda antar-dosing.
+- Kartu dan kontrol terpisah untuk setiap pompa yang terpasang (contoh: pH Up, pH Down, nutrisi A, nutrisi B).
+- Tombol **Manual Dose** per pompa, pilihan durasi/volume yang sudah dikalibrasi, dan tombol **Stop All**.
+- Status tiap pompa: OFF / RUNNING / DONE / ERROR.
+- Riwayat dosing: waktu, ID pompa/cairan, durasi, estimasi volume, operator, alasan, dan hasil pembacaan setelah pencampuran.
+- Sakelar mode monitoring-only/manual/semi-otomatis/otomatis.
+- Batas maksimum durasi per aktivasi, volume per siklus, batas harian, dan jeda antar-dosing.
 
-Untuk keselamatan, tombol manual tidak boleh mengaktifkan pompa tanpa batas waktu. ESP32 harus memiliki timeout lokal sehingga pompa tetap mati walaupun koneksi MQTT terputus.
+Perintah dari dashboard diteruskan Raspberry Pi ke ESP32 #1. Untuk keselamatan, tombol manual tidak boleh mengaktifkan pompa tanpa batas waktu. ESP32 #1 harus memiliki timeout lokal sehingga pompa mati walaupun koneksi MQTT terputus atau Raspberry Pi restart.
 
 ## 7.6 Halaman Alarm dan Log
 Contoh alarm:
 - pH di bawah/di atas ambang.
-- TDS di luar rentang konfigurasi.
+- TDS 1 atau TDS 2 di luar rentang konfigurasi.
+- Selisih TDS 1 dan TDS 2 melewati toleransi pembanding yang ditetapkan saat kalibrasi.
 - Tidak ada data dari ESP32.
 - Sensor gagal dibaca.
 - Flow tidak terdeteksi.
 - PZEM terputus.
-- Pompa berjalan terlalu lama.
+- Salah satu pompa berjalan terlalu lama.
 - Perintah dosing gagal atau tidak mendapat konfirmasi.
+- ESP32 #1 kehilangan sensor penting atau flow tidak memenuhi interlock dosing.
 
 
 ## 7.7 Plant Profile Management (Manajemen Profil Tanaman)
@@ -536,7 +543,10 @@ Fitur ini menjadi pusat pengaturan kebutuhan tanaman. Nama fitur yang digunakan 
 | Metode tanam | DFT | NFT, DFT, atau metode lain |
 | Fase pertumbuhan | Vegetatif | Semai, awal pindah tanam, vegetatif, pembesaran |
 | Target pH minimum/maksimum | 5,5–6,5 | Batas kerja awal yang dapat diubah |
-| Target TDS minimum/maksimum | Diisi setelah kalibrasi | Bergantung pada fase, AB Mix, dan skala ppm alat |
+| Target TDS minimum/maksimum | Diisi setelah kalibrasi | Target operasional; catat skala meter dan gunakan rentang yang sama untuk evaluasi kedua kanal bila keduanya mengukur larutan yang sama |
+| Kalibrasi TDS 1 | Faktor/offset TDS 1 | Disimpan terpisah per modul/probe |
+| Kalibrasi TDS 2 | Faktor/offset TDS 2 | Disimpan terpisah per modul/probe |
+| Lokasi TDS 1 dan TDS 2 | Titik pemasangan masing-masing | Misalnya sisi masuk/sisi kembali tandon; dokumentasikan posisi aktual |
 | Waktu pencampuran | Diuji saat commissioning | Waktu tunggu sebelum pembacaan ulang |
 | Status profil | Aktif/Nonaktif | Hanya profil aktif yang digunakan |
 | Mode dosing | Manual/Otomatis/Nonaktif | Otomatis hanya setelah kalibrasi dan validasi |
@@ -612,41 +622,28 @@ Jangan langsung membuat aturan “pH rendah = pompa menyala terus”. Dosing har
 Rancangan logika prototipe:
 
 ```text
-BACA pH dan TDS
+ESP32 #1 membaca pH, TDS 1, TDS 2, AM2301, dan flow
         |
-Periksa validitas sensor
+Periksa validitas sensor dan kesegaran data
         |
-Apakah mode otomatis aktif?
-   | Tidak
-   +----> hanya tampilkan data dan alarm
-   |
-  Ya
-   |
-Apakah pH di luar batas yang dikonfigurasi?
-   | Tidak
-   +----> tidak dosing
-   |
-  Ya
-   |
-Periksa interlock:
-- data sensor masih baru?
-- pompa tidak sedang berjalan?
-- jeda dosing sudah lewat?
-- batas harian belum terlampaui?
-- flow/tangki dalam kondisi yang diizinkan?
-   |
-   v
-Kirim perintah dosing dengan durasi terbatas
-   |
-ESP32 menjalankan pompa dan timeout lokal
-   |
-Pompa mati
-   |
-Tunggu pencampuran
-   |
-Baca ulang sensor
-   |
-Simpan hasil dan log
+Apakah mode dosing diizinkan?
+   | Tidak -> monitoring dan alarm saja
+   | Ya
+        |
+Tentukan jenis koreksi dari aturan tervalidasi
+(pH Up / pH Down / nutrisi; jangan aktifkan pompa yang salah)
+        |
+Periksa interlock: flow memadai, tidak ada pompa aktif,
+jeda dosing selesai, batas volume/durasi harian aman,
+tangki dan sensor dalam kondisi valid
+        |
+Raspberry Pi mengirim permintaan ke ESP32 #1
+        |
+ESP32 #1 memvalidasi ulang dan mengaktifkan driver terkait
+        |
+Pompa berhenti oleh timer lokal / STOP / fault
+        |
+Tunggu pencampuran -> baca ulang pH/TDS -> simpan log
 ```
 
 Ketentuan minimum:
@@ -656,12 +653,15 @@ Ketentuan minimum:
 - Batasi durasi tiap aktivasi dan jumlah aktivasi per jam/hari.
 - Sediakan tombol stop fisik atau pemutus daya pompa.
 - Jika sensor error atau data kedaluwarsa, dosing otomatis harus dinonaktifkan.
+- Jika flow tidak ada ketika sirkulasi diwajibkan, ESP32 #1 menolak dosing.
+- Saat koneksi MQTT/server terputus, pompa yang sedang berjalan tetap berhenti sesuai timeout lokal; jangan menunggu perintah STOP dari server.
+- Pompa cairan berbeda harus menggunakan selang dan kanal driver terpisah.
 - Dosing otomatis baru boleh dipakai setelah kalibrasi dan uji hubungan dosis terhadap perubahan pH.
 
 # 9. Tahapan pengerjaan dari nol sampai alat jadi
 
 ## Tahap 1 — Inventarisasi dan identifikasi
-1. Catat tipe pasti kedua board ESP32: ESP32 DevKit, ESP32-C3, atau tipe lain.
+1. Catat tipe ESP32 #1 (sudah diketahui: DevKit V1 30-pin) dan pastikan tipe ESP32 #2 untuk UART PZEM.
 2. Foto jelas kedua sisi modul pH.
 3. Foto jelas konektor/pin TDS Meter V1.0.
 4. Foto terminal PZEM dan label versinya.
@@ -671,13 +671,12 @@ Ketentuan minimum:
 **Output:** daftar komponen final dan pinout yang sudah terverifikasi.
 
 ## Tahap 2 — Uji setiap sensor secara terpisah
-1. Uji AM2301 dan bandingkan suhu/kelembapannya dengan alat ukur referensi pada lokasi yang sama.
-2. Uji modul pH tanpa menghubungkan ke sistem lain.
-3. Ukur tegangan PO terhadap GND.
-4. Uji TDS sesuai antarmuka modul.
-5. Uji flow sensor dengan air mengalir dan hitung pulsa.
-6. Uji PZEM pada instalasi AC yang aman oleh teknisi kompeten.
-7. Catat hasil dan kondisi pengujian.
+1. Uji modul pH tanpa menghubungkan ke sistem lain.
+2. Ukur tegangan PO terhadap GND.
+3. Uji TDS sesuai antarmuka modul.
+4. Uji flow sensor dengan air mengalir dan hitung pulsa.
+5. Uji PZEM pada instalasi AC yang aman oleh teknisi kompeten.
+6. Catat hasil dan kondisi pengujian.
 
 **Output:** setiap sensor dapat dibaca secara mandiri.
 
@@ -692,12 +691,12 @@ Ketentuan minimum:
 **Output:** pompa dapat dikendalikan secara aman.
 
 ## Tahap 4 — Firmware ESP32
-- ESP32 #1: baca pH, TDS, dan AM2301; kalibrasi pH/TDS, verifikasi suhu/kelembapan AM2301, filter pembacaan, lalu kirim MQTT.
-- ESP32 #2: baca flow dan PZEM, kendalikan pompa, terima MQTT.
+- ESP32 #1: baca pH, TDS 1, TDS 2, AM2301, dan flow; kendalikan semua pompa dosing melalui driver; terima perintah dosing; kirim MQTT.
+- ESP32 #2: baca PZEM saja dan kirim telemetri listrik melalui MQTT.
 - Tambahkan status online/offline dan watchdog.
 - Uji setiap node tanpa dashboard terlebih dahulu.
 
-**Output:** dua ESP32 mengirim data ke broker dan menerima perintah.
+**Output:** kedua ESP32 mengirim telemetri ke broker; hanya ESP32 #1 menerima perintah dosing. ESP32 #2 hanya mengirim data PZEM dan status komunikasinya.
 
 ## Tahap 5 — Server Raspberry Pi 5
 1. Instal Raspberry Pi OS.
@@ -717,7 +716,7 @@ Buat halaman Overview, Water Quality, Flow, Electrical, Dosing, dan Alarm/Log. P
 **Output:** dashboard dapat dibuka dari HP/laptop melalui jaringan lokal.
 
 ## Tahap 7 — Integrasi dan pengujian
-- Uji data pH/TDS berubah ketika sampel diganti.
+- Uji pH, TDS 1, dan TDS 2 saat sampel diganti; uji AM2301 dengan perubahan kondisi udara atau alat pembanding.
 - Uji flow berubah ketika laju air berubah.
 - Uji data PZEM dibandingkan alat ukur referensi.
 - Uji tombol manual dosing.
@@ -751,10 +750,10 @@ Tidak semua modul fisik (khususnya PZEM, papan pH tertentu, dan TDS Meter V1.0) 
 ## 10.2 Simulasi data dashboard
 Sebelum sensor asli terpasang, Node-RED dapat menerima payload uji yang dikirim berkala. Contoh data:
 - pH: 7,0 lalu 6,2.
-- TDS: 180 lalu 260 ppm.
+- TDS 1: 180 ppm; TDS 2: 185 ppm lalu berubah menjadi 260 ppm pada simulasi kanal yang diuji.
 - Flow: 0 lalu 1,2 L/menit.
 - PZEM: 220 V dan 80 W.
-- Pompa: OFF lalu RUNNING selama 3 detik lalu DONE.
+- Pompa dosing pada ESP32 #1: OFF lalu RUNNING selama durasi uji lalu DONE. ESP32 #2 tetap hanya mengirim data PZEM.
 
 Data ini adalah **data dummy** untuk menguji tampilan. Dashboard harus menandainya sebagai SIMULASI agar tidak tertukar dengan data sensor asli.
 
@@ -766,7 +765,7 @@ Data ini adalah **data dummy** untuk menguji tampilan. Dashboard harus menandain
 5. Ubah nilai pH dummy melewati ambang.
 6. Pastikan alarm muncul.
 7. Aktifkan mode simulasi dosing.
-8. Server mengirim perintah ke ESP32 #2.
+8. Server mengirim perintah dosing ke ESP32 #1.
 9. LED simulasi menyala selama durasi perintah.
 10. ESP32 mengirim status DONE.
 11. Dashboard menambahkan catatan ke riwayat.
@@ -781,8 +780,16 @@ Contoh struktur data yang dapat disimpan:
 |---|---:|---|
 | timestamp | 2026-12-20 10:00:00 | waktu |
 | ph | 6,8 | pH |
-| tds | 245 | ppm |
+| tds_1 | 245 | ppm |
+| tds_2 | 251 | ppm |
+| air_temp | 27,4 | °C |
+| air_humidity | 68,0 | %RH |
 | flow | 1,25 | L/menit |
+| flow_volume | 8,4 | L |
+| dosing_pump_id | ph_up | ID pompa |
+| dosing_duration | 1,0 | detik |
+| dosing_volume | hasil kalibrasi | mL |
+| dosing_state | OFF | status |
 | volume | 8,4 | L |
 | voltage | 220,4 | V |
 | current | 0,42 | A |
@@ -801,17 +808,21 @@ Pisahkan tabel/collection untuk:
 
 # 12. Checklist sebelum dinyalakan
 
-- [ ] Tipe board kedua ESP32 sudah diketahui.
+- [ ] Tipe board ESP32 #1 sudah dipastikan (DevKit V1 30-pin); tipe ESP32 #2 sudah dicatat untuk memastikan UART PZEM.
 - [ ] Tegangan catu modul pH sudah dipastikan.
 - [ ] Tegangan output PO pH sudah diukur dan aman untuk ADC.
-- [ ] Pin TDS sudah diverifikasi dari tulisan PCB/datasheet.
+- [ ] Pin konektor TDS 1 dan TDS 2 sudah diverifikasi dari tulisan PCB/datasheet masing-masing.
+- [ ] Keluaran analog TDS 1 dan TDS 2 sudah diukur dan aman untuk ADC ESP32.
+- [ ] AM2301 terdeteksi dan pembacaan suhu/kelembapannya masuk akal.
 - [ ] Tipe antarmuka PZEM dan pin TTL sudah dipastikan.
 - [ ] Instalasi AC PZEM aman, tertutup, dan diperiksa teknisi kompeten.
 - [ ] Output flow sensor aman untuk GPIO 3,3 V.
 - [ ] Pompa memakai catu 6 V terpisah.
 - [ ] Pompa dikendalikan MOSFET/driver, bukan GPIO langsung.
 - [ ] Diode flyback/proteksi motor tersedia.
-- [ ] Pompa memiliki timeout lokal.
+- [ ] Setiap pompa memiliki kanal driver tersendiri, catu sesuai, dan timeout lokal di ESP32 #1.
+- [ ] Perintah dosing diarahkan ke ESP32 #1 dan diuji saat MQTT terputus.
+- [ ] ESP32 #2 hanya membaca PZEM dan tidak memiliki kendali pompa.
 - [ ] Semua GND sinyal DC yang perlu sudah tersambung bersama.
 - [ ] Kabel AC dipisahkan dari kabel sinyal.
 - [ ] Mode dosing otomatis masih OFF saat commissioning.
@@ -821,8 +832,8 @@ Pisahkan tabel/collection untuk:
 
 Berdasarkan foto dan keterangan yang ada, hal berikut belum dapat dipastikan dengan aman:
 
-1. **Tipe ESP32 #1 dan ESP32 #2.** Apakah keduanya ESP32 DevKit klasik atau ESP32-C3? Ini menentukan GPIO dan ADC.
-2. **Pin TDS Meter V1.0.** Foto belum memperlihatkan label pin secara cukup jelas. Perlu foto sisi konektor dan sisi komponen yang fokus.
+1. **ESP32 #1:** sudah dikonfirmasi ESP32 DevKit V1 30-pin. **Tipe ESP32 #2** masih perlu dikonfirmasi untuk memastikan pin UART PZEM. Flow dan pompa sudah dialokasikan pada ESP32 #1.
+2. **Pin TDS 1 dan TDS 2:** kedua modul memiliki probe sendiri, tetapi label pin/jenis antarmuka masing-masing masih harus diverifikasi melalui foto sisi konektor dan sisi komponen.
 3. **Tegangan dan susunan pin modul pH.** Enam pin disebut TO, DO, PO, G, G, V+, tetapi tegangan catu dan level PO perlu diukur.
 4. **PZEM V4.0.** Perlu foto terminal sisi AC, CT, dan konektor TTL agar pemetaan kabel sesuai varian.
 5. **Catu daya sistem.** Tegangan dan kapasitas adaptor untuk ESP32, Raspberry Pi 5, sensor, serta pompa perlu ditetapkan.
@@ -833,16 +844,15 @@ Jangan menganggap rancangan pin sementara pada dokumen ini sebagai instruksi fin
 # 14. Rencana pengembangan bertahap
 
 **Versi 1 — Monitoring**
-- pH, TDS, flow, dan PZEM terbaca.
-- Data tampil di dashboard lokal.
-- Database menyimpan histori.
-- Belum ada dosing otomatis.
+- ESP32 #1 membaca pH, TDS 1, TDS 2, AM2301, dan flow.
+- ESP32 #2 membaca PZEM.
+- Data tampil di dashboard lokal dan tersimpan di database.
+- Seluruh pompa dosing masih OFF.
 
 **Versi 2 — Manual dosing**
-- Tombol manual pada dashboard.
-- Durasi pompa dibatasi.
-- Status dan log dosing tercatat.
-- Ada tombol stop dan timeout lokal.
+- ESP32 #1 mengendalikan pompa melalui driver terpisah.
+- Tombol manual per pompa pada dashboard.
+- Durasi/volume dibatasi, ada Stop All, timeout lokal, dan log.
 
 **Versi 3 — Semi-otomatis**
 - Sistem memberi rekomendasi dosing berdasarkan aturan teruji.
@@ -858,14 +868,14 @@ Jangan menganggap rancangan pin sementara pada dokumen ini sebagai instruksi fin
 
 ## Kesimpulan
 
-Alat ini bekerja sebagai satu sistem terintegrasi: **ESP32 #1 membaca kualitas air, ESP32 #2 membaca aliran dan listrik sekaligus mengendalikan pompa dosing, sedangkan Raspberry Pi 5 menjadi server lokal yang menyimpan data, menjalankan logika, dan menampilkan dashboard.**
+Alat ini bekerja sebagai satu sistem terintegrasi: **ESP32 #1 menangani seluruh sensor kualitas air (pH, TDS 1, TDS 2, AM2301), flow sensor, dan kendali pompa dosing; ESP32 #2 khusus monitoring listrik melalui PZEM; Raspberry Pi 5 menjadi server lokal, database, pusat dashboard, alarm, dan pengelolaan profil tanaman.**
 
 Alur sederhananya:
 
 ```text
 SENSOR -> ESP32 -> MQTT -> RASPBERRY PI 5 -> DATABASE -> DASHBOARD
                                   |
-                                  +---- perintah dosing ----> ESP32 #2 -> DRIVER -> POMPA
+                                  +---- perintah dosing ----> ESP32 #1 -> DRIVER -> POMPA
 ```
 
 Mulai dari monitoring terlebih dahulu. Setelah pembacaan sensor stabil dan terkalibrasi, lanjutkan ke kendali pompa manual, kemudian semi-otomatis, dan terakhir otomatis. Ini membuat proses pengembangan lebih mudah diuji dan mengurangi risiko salah dosing atau kerusakan komponen.
@@ -878,8 +888,9 @@ Mulai dari monitoring terlebih dahulu. Setelah pembacaan sensor stabil dan terka
 Pengujian pertama menggunakan **pakcoy (Brassica rapa subsp. chinensis)** sebagai tanaman uji. Pakcoy dipilih karena mudah diperoleh, relatif cepat tumbuh, cocok untuk sistem hidroponik skala kecil, dan memungkinkan pengamatan perubahan kualitas larutan nutrisi selama satu siklus budidaya.
 
 Studi kasus ini menguji kemampuan sistem untuk:
-- membaca pH dan TDS secara berkala;
-- memantau sirkulasi air melalui flow sensor;
+- membaca pH, TDS 1, dan TDS 2 secara berkala;
+- merekam suhu dan kelembapan udara dari AM2301;
+- memantau sirkulasi air melalui flow sensor yang terhubung ke ESP32 #1;
 - mencatat pemakaian listrik pada perangkat AC yang memang dipasangkan ke PZEM;
 - menampilkan data dan alarm di dashboard lokal Raspberry Pi 5;
 - mencatat aktivitas dosing, mula-mula secara manual/terkontrol, kemudian otomatis setelah kalibrasi;
@@ -899,11 +910,12 @@ Mulai dengan satu tandon nutrisi dan satu zona tanaman.
 | Metode | DFT skala kecil atau NFT dengan aliran stabil |
 | Pompa sirkulasi | Pompa sesuai debit dan tinggi angkat instalasi |
 | Sensor pH | Elektroda E201-C BNC + modul pengondisi sinyal |
-| Sensor TDS | TDS Meter V1.0 + probe |
+| Sensor TDS | 2 × TDS Meter V1.0, masing-masing dengan probe sendiri |
+| Sensor udara | AM2301 untuk suhu dan kelembapan udara |
 | Flow sensor | YF-S201 pada jalur yang sesuai |
 | Pompa dosing | Peristaltik 6 V untuk cairan dosis yang kompatibel |
 | Server | Raspberry Pi 5, berjalan lokal |
-| Kontrol | Dua ESP32 sesuai pembagian tugas pada arsitektur |
+| Kontrol | ESP32 #1 untuk sensor air, flow, dan pompa dosing; ESP32 #2 khusus PZEM |
 
 Jaga tandon tetap tertutup tetapi mudah diakses untuk pengambilan sampel dan perawatan. Pasang sensor pada titik yang representatif, tidak tepat di keluaran pompa dosing. Pastikan larutan tercampur sebelum pembacaan digunakan untuk keputusan dosing.
 
@@ -917,11 +929,13 @@ Buat satu profil bernama `Pakcoy - Percobaan 01`.
 | Varietas | Catat varietas benih yang benar-benar digunakan |
 | Metode | DFT/NFT (pilih salah satu dan jangan berubah selama percobaan) |
 | pH target | 5,5–6,5 sebagai rentang awal |
-| TDS | Tentukan berdasarkan AB Mix, fase tanaman, dan skala meter |
+| TDS 1 dan TDS 2 | Tentukan berdasarkan AB Mix, fase tanaman, skala masing-masing meter, dan hasil kalibrasi |
 | Fase | Semai / adaptasi / vegetatif / pembesaran |
 | Mode awal | Monitoring-only dan dosing manual |
 | Zona | Tandon A |
 | Status | Aktif |
+
+Untuk studi pakcoy, dua sensor TDS dipasang sebagai dua kanal pembanding. Jika keduanya berada dalam satu tandon, tempatkan pada posisi yang representatif dan tidak tepat di dekat titik masuk nutrisi; jika mengukur dua titik berbeda, dokumentasikan lokasi setiap probe. Dua pembacaan tidak otomatis berarti dua nilai target yang berbeda. Kalibrasikan masing-masing probe dan jangan merata-ratakan nilainya sebelum selisih antarsensor diketahui.
 
 Rentang pH 5,5–6,5 adalah titik awal umum untuk banyak sayuran daun hidroponik, bukan jaminan optimum untuk semua varietas dan kondisi. Untuk TDS, jangan menetapkan satu angka mutlak sebelum mengonfirmasi apakah meter menggunakan skala 500 atau 700, membaca label AB Mix, dan melakukan pengukuran pembanding. Catat nilai aktual dan keputusan operator pada log.
 
@@ -944,10 +958,11 @@ Hari fase bukan aturan kaku. Pindah fase berdasarkan kondisi tanaman dan catatan
 2. Cuci tandon, pipa, net pot, dan perlengkapan sesuai prosedur yang aman untuk budidaya.
 3. Isi tandon dengan volume air terukur, misalnya 10 liter. Catat volume sebenarnya.
 4. Kalibrasi sensor pH menggunakan larutan buffer yang sesuai (umumnya pH 4,00 dan 7,00; ikuti petunjuk modul).
-5. Kalibrasi/periksa sensor TDS menggunakan larutan standar yang sesuai.
-6. Pastikan flow sensor menunjukkan pulsa saat air mengalir dan nol/tidak ada aliran saat pompa berhenti.
-7. Jalankan sistem tanpa dosing dan simpan data baseline.
-8. Pastikan nilai di dashboard sesuai dengan pembacaan alat pembanding dalam toleransi yang ditetapkan.
+5. Kalibrasi/periksa TDS 1 dan TDS 2 secara terpisah menggunakan larutan standar yang sesuai; simpan hasil kalibrasi masing-masing.
+6. Periksa AM2301 dan bandingkan suhu/kelembapan dengan alat pembanding jika tersedia.
+7. Pastikan flow sensor menunjukkan pulsa saat air mengalir dan nol/tidak ada aliran saat aliran berhenti.
+8. Jalankan sistem tanpa dosing dan simpan data baseline.
+9. Pastikan nilai di dashboard sesuai dengan pembacaan alat pembanding dalam toleransi yang ditetapkan.
 
 ### Tahap B — Menyiapkan larutan nutrisi
 
@@ -963,7 +978,7 @@ Hari fase bukan aturan kaku. Pindah fase berdasarkan kondisi tanaman dan catatan
 2. Catat tanggal semai dan jumlah bibit yang tumbuh.
 3. Pindahkan bibit yang sehat ketika sudah siap menurut panduan varietas/media.
 4. Jalankan pompa sirkulasi sesuai rancangan instalasi.
-5. Rekam pH, TDS, status aliran, dan data listrik pada interval tetap, misalnya setiap 1 menit untuk telemetri dan ringkasan per 15 menit.
+5. Rekam pH, TDS 1, TDS 2, suhu/kelembapan udara, status aliran, dan data listrik PZEM pada interval tetap, misalnya setiap 1 menit untuk telemetri dan ringkasan per 15 menit.
 6. Catat pengamatan tanaman setiap hari: jumlah daun, tinggi tanaman, warna daun, kondisi akar, dan gejala yang terlihat.
 7. Catat setiap penambahan air/nutrisi, penggantian larutan, pembersihan, atau gangguan pompa.
 
@@ -978,13 +993,13 @@ Hari fase bukan aturan kaku. Pindah fase berdasarkan kondisi tanaman dan catatan
 7. Jangan menambahkan nutrisi AB Mix pekat langsung ke area probe. Pastikan cairan tercampur sebelum pembacaan ulang.
 8. Simpan nilai sebelum dosing, jenis cairan, volume/durasi, operator, waktu, dan nilai sesudah pencampuran.
 
-Pompa peristaltik pada foto memiliki spesifikasi listing 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, dan 20–60 mL/menit. Angka debit listing hanya perkiraan. Debit nyata wajib diukur menggunakan selang, cairan, dan tegangan yang benar-benar dipakai.
+Pompa peristaltik yang tercantum pada inventaris memiliki spesifikasi listing 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, dan 20–60 mL/menit. Jika memakai beberapa pompa (misalnya pH Up, pH Down, nutrisi A/B), setiap pompa memerlukan driver dan jalur cairan tersendiri. Angka debit listing hanya perkiraan; debit nyata setiap pompa wajib diukur menggunakan selang, cairan, dan tegangan yang benar-benar dipakai.
 
 ### Tahap E — Evaluasi akhir
 
 Pada akhir siklus, kumpulkan:
 - persentase waktu pH berada dalam rentang target;
-- tren TDS dan catatan penyesuaian nutrisi;
+- tren TDS 1 dan TDS 2, selisih antarkanal, serta catatan penyesuaian nutrisi;
 - jumlah kejadian aliran berhenti/di luar batas;
 - jumlah aktivitas dosing dan total volume cairan yang diberikan;
 - waktu sistem tidak aktif atau kehilangan koneksi;
@@ -998,7 +1013,7 @@ Jangan menyimpulkan bahwa dosing meningkatkan hasil tanaman hanya dari satu tana
 **Skenario 1 — Kondisi normal**
 - Profil aktif: Pakcoy - Percobaan 01.
 - pH terbaca di dalam rentang profil.
-- TDS berada pada rentang hasil kalibrasi untuk fase saat ini.
+- TDS 1 dan TDS 2 berada pada rentang hasil kalibrasi untuk fase saat ini; selisih antarkanal masih dalam toleransi pembanding.
 - Flow sensor mendeteksi aliran.
 - Dashboard menampilkan status normal dan menyimpan data.
 
@@ -1036,10 +1051,12 @@ Jangan menyimpulkan bahwa dosing meningkatkan hasil tanaman hanya dari satu tana
 | profile_id | pakcoy_default |
 | plant_stage | vegetative |
 | pH | 6,1 |
-| TDS_ppm | 900 |
-| air_temperature_c | 27,5 (contoh) |
-| air_humidity_rh | 70 (contoh) |
-| TDS_scale | 500 atau 700 |
+| TDS_1_ppm | hasil sensor TDS 1 |
+| TDS_2_ppm | hasil sensor TDS 2 |
+| TDS_1_scale | 500 atau 700 |
+| TDS_2_scale | 500 atau 700 |
+| air_temp_c | hasil AM2301 |
+| air_humidity_rh | hasil AM2301 |
 | flow_l_min | hasil kalibrasi sensor |
 | pump_status | ON/OFF |
 | dosing_status | idle/manual/automatic |
@@ -1054,7 +1071,7 @@ Data contoh pada tabel skenario hanya ilustrasi alur, bukan hasil pengukuran pen
 ## 15.7 Kriteria keberhasilan pengujian pertama
 
 Pengujian awal dinyatakan berhasil secara teknis jika:
-1. Semua sensor yang digunakan dapat dibaca dan diuji; sensor pH/TDS dikalibrasi sesuai prosedur, sedangkan AM2301 diverifikasi terhadap alat ukur referensi.
+1. Semua sensor yang digunakan dapat dibaca dan dikalibrasi.
 2. Data dari dua ESP32 masuk ke Raspberry Pi 5 melalui jaringan lokal.
 3. Dashboard menampilkan data aktual dan timestamp.
 4. Data historis tersimpan dan dapat ditampilkan sebagai grafik.
