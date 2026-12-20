@@ -1,9 +1,11 @@
 # Panduan Lengkap Sistem Monitoring Kualitas Air dan Dosing Otomatis
 ## Arsitektur 2 ESP32 + Raspberry Pi 5 sebagai server lokal
 
-**Pembagian final:** ESP32 #1 menangani seluruh sistem kualitas air, flow, dan kendali pompa dosing; ESP32 #2 khusus membaca PZEM untuk monitoring listrik; Raspberry Pi 5 menjadi server lokal dan dashboard.
+**Pembagian final:** ESP32 #1 menangani seluruh sistem kualitas air, flow, dan kendali pompa dosing (melalui modul relay); ESP32 #2 khusus membaca PZEM untuk monitoring listrik; Raspberry Pi 5 menjadi server lokal dan dashboard.
 
 > **Status dokumen:** rancangan kerja awal berdasarkan komponen dan foto yang sudah dibahas. Bagian yang belum bisa dipastikan dari foto diberi tanda **PERLU VERIFIKASI**. Jangan langsung menyalakan seluruh rangkaian sebelum verifikasi pin, tegangan, dan tipe modul.
+>
+> **Revisi:** driver pompa dosing diganti dari MOSFET menjadi **modul relay** (3 kanal). Perubahan ada di bagian 3.1, 4.1, 4.2, 5.1, 5.5, 5.6, 6.1, 8, 9, 10, 12, 13, dan 14.
 
 ---
 
@@ -11,7 +13,7 @@
 
 Alat ini adalah **sistem pemantauan kualitas air, pemantauan aliran, pemantauan konsumsi listrik, dan pemberian cairan dosis secara terkontrol**.
 
-Sistem membaca kondisi air melalui satu sensor pH dan **dua sensor TDS yang masing-masing memiliki probe sendiri**. AM2301 memantau suhu dan kelembapan udara. Flow sensor memantau aliran air. ESP32 #1 menangani sensor kualitas air, flow sensor, serta driver pompa-pompa dosing. ESP32 #2 hanya membaca PZEM-004T untuk monitoring listrik AC. Raspberry Pi 5 menerima data dari kedua ESP32, menyimpan histori, dan menyajikan dashboard. Perintah dosing dari dashboard diteruskan Raspberry Pi ke ESP32 #1; pompa tetap memiliki timeout dan pengaman lokal.
+Sistem membaca kondisi air melalui satu sensor pH dan **dua sensor TDS yang masing-masing memiliki probe sendiri**. AM2301 memantau suhu dan kelembapan udara. Flow sensor memantau aliran air. ESP32 #1 menangani sensor kualitas air, flow sensor, serta modul relay pompa-pompa dosing. ESP32 #2 hanya membaca PZEM-004T untuk monitoring listrik AC. Raspberry Pi 5 menerima data dari kedua ESP32, menyimpan histori, dan menyajikan dashboard. Perintah dosing dari dashboard diteruskan Raspberry Pi ke ESP32 #1; pompa tetap memiliki timeout dan pengaman lokal.
 
 Semua data dikirim ke **Raspberry Pi 5 yang menjadi server lokal**. Dashboard dibuka melalui jaringan lokal (Wi-Fi/LAN), sehingga sistem tidak membutuhkan cloud untuk fungsi utamanya.
 
@@ -35,7 +37,7 @@ Bayangkan ada satu tangki air.
 4. ESP32 pertama membaca pH, kedua kanal TDS, serta AM2301.
 5. Flow sensor YF-S201 mengirim pulsa ke ESP32 #1 untuk memantau aliran air.
 6. ESP32 #2 membaca PZEM-004T melalui UART dan mengirim data listrik.
-7. ESP32 #1 membaca sensor kualitas air dan mengendalikan pompa dosing melalui driver MOSFET.
+7. ESP32 #1 membaca sensor kualitas air dan mengendalikan pompa dosing melalui modul relay.
 8. Kedua ESP32 mengirim data melalui Wi-Fi/MQTT ke Raspberry Pi 5.
 9. Raspberry Pi menyimpan data dan menampilkan dashboard.
 10. Jika operator memberi perintah dosing dari dashboard, Raspberry Pi meneruskannya ke ESP32 #1. Pada mode otomatis, aturan yang sudah divalidasi juga dapat meminta ESP32 #1 melakukan dosing.
@@ -45,7 +47,7 @@ Contoh simulasi:
 - pH terbaca 5,8.
 - Batas bawah target disetel 6,5.
 - Dashboard memberi status **pH rendah**.
-- Jika mode otomatis aktif, Raspberry Pi mengirim permintaan dosing ke ESP32 #1 setelah aturan profil terpenuhi; ESP32 #1 tetap memeriksa ulang sensor, flow, batas dosis, dan timeout lokal sebelum pompa menyala.
+- Jika mode otomatis aktif, Raspberry Pi mengirim permintaan dosing ke ESP32 #1 setelah aturan profil terpenuhi; ESP32 #1 tetap memeriksa ulang sensor, flow, batas dosis, dan timeout lokal sebelum relay pompa menyala.
 - Pompa menyala, misalnya 3 detik, lalu mati.
 - Sensor membaca ulang air setelah waktu pencampuran.
 - Dashboard menampilkan nilai pH terbaru dan catatan aktivitas pompa.
@@ -58,7 +60,7 @@ Angka di atas hanya contoh simulasi, bukan rekomendasi dosis kimia. Jenis cairan
 
 | No. | Komponen | Fungsi | Catatan |
 |---|---|---|---|
-| 1 | ESP32 #1 (ESP32 DevKit V1 30-pin) | Water Quality, Flow & Dosing Controller | Membaca pH, TDS 1, TDS 2, AM2301, YF-S201, dan mengendalikan driver pompa dosing |
+| 1 | ESP32 #1 (ESP32 DevKit V1 30-pin) | Water Quality, Flow & Dosing Controller | Membaca pH, TDS 1, TDS 2, AM2301, YF-S201, dan mengendalikan modul relay pompa dosing |
 | 2 | ESP32 #2 (tipe board perlu dikonfirmasi) | Electrical Monitoring Node | Khusus membaca PZEM-004T V4.0; tidak mengendalikan pompa dosing |
 | 3 | Raspberry Pi 5 | Server lokal | Menjalankan MQTT, database, backend, dan dashboard |
 | 4 | Elektroda pH E201-C BNC | Mengukur pH air | Probe saja; wajib dipasangkan dengan modul pengondisi sinyal pH |
@@ -68,11 +70,12 @@ Angka di atas hanya contoh simulasi, bukan rekomendasi dosis kimia. Jenis cairan
 | 8 | PZEM-004T V4.0 + CT | Mengukur parameter listrik AC | Foto spesifikasi menyebut UART TTL 9600 bps, 80–260 VAC, hingga 100 A; pastikan varian dan wiring terminal |
 | 9 | Flow sensor YF-S201 | Menghasilkan pulsa sesuai aliran air | Label menunjukkan 3,5–24 VDC dan rentang 1–30 L/menit |
 | 10 | 3 × pompa peristaltik dosing DC | Menambahkan Nutrisi A, Nutrisi B, dan pH Down | Satu pompa khusus untuk setiap cairan; listing unit menunjukkan 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, 20–60 mL/menit; verifikasi arus start/stall |
-| 11 | 3 × MOSFET logic-level / driver DC | Sakelar elektronik masing-masing pompa A, B, dan pH Down | Satu kanal independen per pompa; kompatibel dengan logika 3,3 V dan arus motor |
+| 11 | 3 × kanal modul relay (3 modul 1-kanal atau 1 modul 4-kanal, 1 kanal cadangan) | Sakelar masing-masing pompa A, B, dan pH Down | Satu kanal independen per pompa; pilih modul dengan optocoupler yang bisa dipicu sinyal 3,3 V; rating kontak DC minimal 6 V / 1 A; pakai kontak **NO** (Normally Open) |
 | 12 | Catu daya DC pompa | Menyuplai pompa | Gunakan catu 6 V yang stabil sesuai spesifikasi pompa |
-| 13 | Catu daya ESP32 dan sensor | Menyuplai rangkaian logika | 5 V/3,3 V sesuai modul; jangan mengambil arus pompa dari pin ESP32 |
+| 13 | Catu daya ESP32, sensor, dan coil relay | Menyuplai rangkaian logika dan coil relay | 5 V/3,3 V sesuai modul; arus coil relay dan arus pompa jangan diambil dari pin ESP32 |
 | 14 | Selang, fitting, wadah/tangki | Jalur cairan dan tempat pengujian | Pastikan bahan selang kompatibel dengan cairan |
 | 15 | Kabel, terminal, konektor, box | Perakitan | Pisahkan kabel AC dari rangkaian tegangan rendah |
+| 16 | 3 × dioda flyback (misalnya 1N4007 atau 1N5819) | Meredam lonjakan tegangan balik motor pompa | Dipasang paralel pada masing-masing pompa |
 
 ## 3.2 Komponen yang terlihat pada foto
 
@@ -129,6 +132,14 @@ Listing yang ditunjukkan menyebut:
 
 Pompa ini adalah **pompa dosing**, bukan flow sensor. Pompa memindahkan cairan dari botol dosis ke tangki. Flow sensor YF-S201 adalah sensor yang mendeteksi aliran air pada jalur pipa. Keduanya berbeda fungsi.
 
+### G. Modul relay
+Modul relay bekerja sebagai sakelar mekanis: sinyal 3,3 V dari GPIO ESP32 mengaktifkan coil relay, lalu kontak relay menyambung/memutus jalur +6 V ke pompa. Hal yang perlu diperiksa pada modul yang dimiliki:
+- **Tegangan coil:** umumnya 5 V (ada juga 3,3 V atau 12 V). Coil 5 V disuplai dari catu 5 V, bukan dari pin ESP32.
+- **Logika trigger:** *active-low* (relay ON saat pin IN = LOW) atau *active-high* (relay ON saat IN = HIGH). Banyak modul murah bertipe active-low.
+- **Optocoupler:** jika ada, ikuti jumper VCC/JD-VCC pada modul agar sisi sinyal dan sisi coil terpisah.
+- **Rating kontak:** harus di atas arus pompa untuk beban DC (bukan hanya rating AC pada label relay).
+- **Kompatibilitas 3,3 V:** pastikan modul benar-benar bisa dipicu level 3,3 V ESP32; ukur/uji sebelum dipasang pada pompa.
+
 # 4. Arsitektur sistem
 
 ## 4.1 Pembagian tugas dua ESP32
@@ -138,9 +149,9 @@ Pembagian kerja final yang digunakan dalam dokumen ini:
 ### ESP32 #1 — Water Quality, Flow & Dosing Controller
 - Membaca satu modul pH, dua modul TDS independen, dan AM2301.
 - Menghitung pulsa flow sensor YF-S201.
-- Mengendalikan setiap pompa dosing melalui kanal driver/MOSFET tersendiri (jumlah kanal mengikuti jumlah pompa yang benar-benar dipasang).
+- Mengendalikan setiap pompa dosing melalui kanal relay tersendiri (jumlah kanal mengikuti jumlah pompa yang benar-benar dipasang).
 - Menerima perintah dosing dari Raspberry Pi melalui MQTT.
-- Memiliki timeout lokal, interlock, watchdog, dan kondisi fail-safe; pompa harus OFF saat boot/reset atau sensor tidak valid.
+- Memiliki timeout lokal, interlock, watchdog, dan kondisi fail-safe; relay harus OFF (pompa mati) saat boot/reset atau sensor tidak valid.
 - Mengirim pembacaan sensor, flow, status setiap pompa, dan status node ke Raspberry Pi.
 
 ### ESP32 #2 — Electrical Monitoring Node
@@ -173,7 +184,7 @@ Pembagian kerja final yang digunakan dalam dokumen ini:
                       | Water Quality + Flow +      |
                       | Dosing Controller           |
                       | pH, TDS1, TDS2, AM2301      |
-                      | Flow + pump driver outputs |
+                      | Flow + relay outputs        |
                       +----------------------------+
                               | Wi-Fi / MQTT
                               v
@@ -194,9 +205,9 @@ Pembagian kerja final yang digunakan dalam dokumen ini:
                          PZEM-004T
                        AC energy meter
 
-GPIO25 -> MOSFET 1 -> Pompa Nutrisi A
-GPIO26 -> MOSFET 2 -> Pompa Nutrisi B
-GPIO14 -> MOSFET 3 -> Pompa pH Down
+GPIO25 -> Relay CH1 (IN1) -> Pompa Nutrisi A
+GPIO26 -> Relay CH2 (IN2) -> Pompa Nutrisi B
+GPIO14 -> Relay CH3 (IN3) -> Pompa pH Down
 ```
 
 Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry Pi tidak harus terhubung ke internet agar dashboard lokal dan MQTT berjalan. Untuk akses dari luar jaringan rumah/lab, diperlukan pengaturan jaringan tambahan; itu bukan bagian dari rancangan dasar ini.
@@ -207,8 +218,8 @@ Koneksi ESP32 ke Raspberry Pi menggunakan Wi-Fi pada jaringan lokal. Raspberry P
 
 1. Semua perangkat harus dalam kondisi mati saat memasang kabel.
 2. Satukan GND antara ESP32 dan modul sensor DC yang memakai referensi sinyal yang sama.
-3. Jangan mengalirkan arus motor pompa melalui pin 3V3/5V ESP32.
-4. Gunakan catu daya pompa terpisah yang sesuai, lalu kendalikan pompa menggunakan MOSFET/driver.
+3. Jangan mengalirkan arus pompa maupun arus coil relay melalui pin 3V3/5V ESP32 yang tidak sanggup menanggungnya; gunakan catu yang sesuai.
+4. Gunakan catu daya pompa terpisah yang sesuai, lalu kendalikan pompa menggunakan modul relay (kontak relay sebagai sakelar jalur +6 V).
 5. Ukur semua tegangan keluaran modul dengan multimeter sebelum menghubungkannya ke GPIO.
 6. Pisahkan jalur AC 220 V dari rangkaian ESP32, sensor, dan kabel sinyal.
 7. PZEM terhubung ke sistem AC berbahaya. Pemasangan terminal AC/CT harus dilakukan oleh orang yang kompeten, dengan enclosure tertutup dan proteksi yang sesuai. Jangan merakit bagian AC di breadboard.
@@ -310,57 +321,78 @@ Sisi pengukuran AC:
 - Gunakan sekering/proteksi, enclosure, strain relief, dan isolasi yang benar.
 - Jika belum berpengalaman dengan listrik PLN, minta teknisi kompeten memasang sisi AC.
 
-## 5.5 Wiring pompa dosing 6 V pada ESP32 #1
+## 5.5 Wiring pompa dosing 6 V pada ESP32 #1 (menggunakan modul relay)
 
-Sistem ini menggunakan **3 pompa dosing terpisah**: Pompa Nutrisi A, Pompa Nutrisi B, dan Pompa pH Down. Ketiganya dikendalikan ESP32 #1 melalui **3 kanal MOSFET/driver independen**. Setiap cairan memiliki botol, selang, dan pompa sendiri. Pompa tidak boleh langsung dihubungkan ke GPIO. Konfigurasi ini belum menyediakan pH Up.
+Sistem ini menggunakan **3 pompa dosing terpisah**: Pompa Nutrisi A, Pompa Nutrisi B, dan Pompa pH Down. Ketiganya dikendalikan ESP32 #1 melalui **3 kanal modul relay independen**. Setiap cairan memiliki botol, selang, dan pompa sendiri. Pompa tidak boleh langsung dihubungkan ke GPIO. Konfigurasi ini belum menyediakan pH Up.
 
-Rangkaian low-side MOSFET yang disarankan:
+### Rangkaian relay (kontak NO, memutus sisi positif pompa)
+
+Untuk setiap kanal, kontak relay dipasang pada jalur **positif** pompa:
 
 ```text
-             +6 V DC
-                |
-                +-------------------- Pompa (+)
-                                     Pompa (-)
-                                        |
-                                        +------ Drain MOSFET
-                                               Source MOSFET
-                                                   |
-                                                  GND
+ CATU 6 V DC
+   (+) ---------------- COM relay
+                        NO  relay -------- Pompa (+)
+                                           Pompa (-) ------- (-) Catu 6 V DC
 
-ESP32 #1 GPIO25 ---- resistor gate 100-220 ohm ---- Gate MOSFET (contoh kanal pompa 1)
-                                                |
-                                           pulldown 10k
-                                                |
-                                               GND
+ Dioda flyback paralel pada pompa:
+   Katoda (ujung bergaris) -> Pompa (+)
+   Anoda                   -> Pompa (-)
 
-GND catu 6 V ------------------------------- GND ESP32 #1
+ Sisi sinyal/coil modul relay:
+   VCC (atau JD-VCC)  <- 5 V (sesuai tegangan coil modul)
+   GND                <- GND ESP32 (dan GND catu 5 V)
+   IN1                <- GPIO25  (Nutrisi A)
+   IN2                <- GPIO26  (Nutrisi B)
+   IN3                <- GPIO14  (pH Down)
 ```
 
-Tambahkan diode flyback pada motor DC jika belum ada proteksi internal:
-- Katoda (ujung bergaris) ke +6 V.
-- Anoda ke sisi negatif pompa / drain MOSFET.
+Aturan sambungan:
+- **COM** relay ke +6 V; **NO** relay ke positif pompa; negatif pompa langsung ke negatif catu 6 V. Gunakan **NO, bukan NC**, supaya pompa mati jika relay tidak menerima daya atau ESP32 mati.
+- Modul relay menyediakan isolasi antara sisi coil dan sisi kontak, sehingga GND catu pompa 6 V **tidak wajib** disatukan dengan GND ESP32 (berbeda dengan rangkaian MOSFET). Cukup GND sisi sinyal modul relay yang disatukan dengan GND ESP32. Jangan menyatukan GND catu pompa dengan GND ESP32 kecuali ada alasan yang jelas.
+- Pasang **dioda flyback** paralel pada setiap pompa (katoda ke sisi +, anoda ke sisi −). Dioda tetap berguna pada motor DC yang dikontak relay karena meredam percikan pada kontak dan gangguan elektrik yang bisa mengganggu ESP32.
+- Coil relay modul sudah memiliki dioda proteksi sendiri; tidak perlu menambah dioda di coil.
+- Tambahkan sekering pada jalur +6 V sesuai arus aktual dan gunakan catu 6 V yang mampu memasok arus start motor. Listing 300 mA adalah angka nominal; ukur arus aktual ketika pompa berjalan dan saat mulai berputar.
 
-Gunakan MOSFET logic-level yang dapat aktif penuh dengan gate 3,3 V, atau modul driver yang spesifikasinya menyebut kompatibel dengan ESP32. Jangan memilih MOSFET hanya dari tulisan “logic level” tanpa melihat RDS(on) pada VGS 2,5–3,3 V.
+### Catu dan arus coil relay
+- Modul relay 5 V biasanya menarik sekitar 70–90 mA per kanal saat ON. Untuk 3 kanal, siapkan margin sekitar 0,3 A dari catu 5 V.
+- Jangan mengambil arus coil dari pin 3V3 ESP32. Gunakan catu 5 V yang cukup (misalnya adaptor 5 V atau pin VIN/5V board jika catu USB/adaptor board memadai).
+- Jika modul memiliki jumper **VCC–JD-VCC**, lepas jumper dan beri JD-VCC catu 5 V terpisah bila ingin isolasi optocoupler penuh; sambungkan VCC sisi sinyal ke 3,3 V ESP32. Jika tidak ada jumper, ikuti petunjuk modul.
 
-Tambahkan sekering pada jalur suplai pompa sesuai arus aktual dan gunakan catu 6 V yang mampu memasok arus start motor. Listing 300 mA adalah angka nominal; ukur arus aktual ketika pompa berjalan dan saat mulai berputar.
+### Logika trigger dan keamanan saat boot
+- Tentukan apakah modul **active-low** atau **active-high**, lalu definisikan di firmware, misalnya:
+  ```text
+  RELAY_ON_LEVEL  = LOW  (active-low)  atau HIGH (active-high)
+  RELAY_OFF_LEVEL = kebalikannya
+  ```
+- Di firmware, tulis level **OFF** ke pin **sebelum** mengatur pin sebagai output agar relay tidak sempat menyala saat setup.
+- Pada modul active-low, pin yang mengambang atau HIGH = relay OFF. Pastikan modul tidak membuat relay ON saat ESP32 belum selesai boot.
+- **Catatan GPIO14:** pada ESP32 klasik, GPIO14 mengeluarkan sinyal PWM singkat saat boot sehingga relay kanal 3 (pH Down) bisa berkedip/“klik” sesaat sewaktu reset. Jika ini terjadi dan tidak dapat diterima, pindahkan kanal pH Down ke GPIO yang tidak memiliki perilaku boot khusus (misalnya GPIO13) dan perbarui pemetaan pin. Uji dengan pompa dilepas atau diganti LED terlebih dahulu.
+- Pull-up/pull-down gate 10 kΩ seperti pada rangkaian MOSFET **tidak diperlukan**; modul relay sudah memiliki rangkaian input sendiri.
 
-Untuk konfigurasi 3 pompa saat ini, gunakan GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Satu GPIO hanya mengendalikan satu input driver. Jangan menghubungkan motor langsung ke GPIO. GPIO13 tidak dipakai pada konfigurasi tiga pompa ini.
+### Batasan relay yang perlu diperhatikan
+- Relay adalah sakelar mekanis: ON/OFF saja, **tidak untuk PWM** dan tidak mengatur kecepatan pompa. Volume dosis diatur melalui durasi aktivasi.
+- Waktu respons relay sekitar 10–20 ms. Durasi dosis sangat pendek (kurang dari sekitar 200–300 ms) tidak akurat; kalibrasi volume per durasi harus memakai durasi yang realistis.
+- Kontak relay memiliki umur terbatas, terutama pada beban motor DC. Batasi jumlah aktivasi per jam/hari di firmware dan jangan melakukan switching cepat berulang.
+- Bunyi “klik” saat relay bekerja itu normal.
+
+Untuk konfigurasi 3 pompa saat ini, gunakan GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down (dengan catatan GPIO14 di atas). Satu GPIO hanya mengendalikan satu input relay. Jangan menghubungkan motor langsung ke GPIO. GPIO13 tidak dipakai pada konfigurasi tiga pompa ini (kecuali dipakai sebagai pengganti GPIO14).
 
 ### Pemetaan tiga kanal pompa yang dipakai
 
-| Cairan | GPIO ESP32 #1 | Driver | Pompa |
+| Cairan | GPIO ESP32 #1 | Kanal relay | Pompa |
 |---|---:|---|---|
-| Nutrisi A | GPIO25 | MOSFET 1 | Pompa peristaltik A |
-| Nutrisi B | GPIO26 | MOSFET 2 | Pompa peristaltik B |
-| pH Down | GPIO14 | MOSFET 3 | Pompa peristaltik pH Down |
+| Nutrisi A | GPIO25 | Relay CH1 | Pompa peristaltik A |
+| Nutrisi B | GPIO26 | Relay CH2 | Pompa peristaltik B |
+| pH Down | GPIO14 | Relay CH3 | Pompa peristaltik pH Down |
 
-Untuk setiap kanal low-side N-MOSFET: positif supply 6 V menuju positif pompa; negatif pompa menuju Drain; Source menuju GND; Gate menerima sinyal GPIO melalui resistor 100–220 ohm dan diberi pulldown 10 kΩ ke GND. Pasang diode flyback pada setiap motor (katoda ke +6 V, anoda ke sisi Drain/negatif pompa) jika modul tidak memiliki proteksi yang sesuai. Satukan GND supply pompa dengan GND ESP32. Gunakan supply 6 V terpisah dari jalur 3,3 V/5 V ESP32 dan pilih kapasitas berdasarkan arus start/stall ketiga pompa; jangan menganggap angka 300 mA sebagai arus puncak.
+Untuk setiap kanal relay: +6 V menuju COM; NO menuju positif pompa; negatif pompa menuju negatif catu 6 V; IN menerima sinyal GPIO; VCC/GND modul relay mengikuti catu 5 V. Pasang dioda flyback pada setiap pompa. Gunakan supply 6 V terpisah dari jalur 3,3 V/5 V ESP32 dan pilih kapasitas berdasarkan arus start/stall ketiga pompa; jangan menganggap angka 300 mA sebagai arus puncak.
 
 **Penting untuk nutrisi:** jangan pernah mencampur larutan pekat A dan B dalam satu wadah atau satu selang. Dosing A dan B dilakukan terpisah ke reservoir, disertai jeda/pengadukan yang memadai. Pompa pH Down juga diberikan bertahap, lalu tunggu pencampuran dan ukur ulang pH.
 
 ## 5.6 Ringkasan pin sementara
 
-Alokasi output dosing yang dipakai pada rancangan ini adalah GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Semua output harus dipaksa LOW/OFF saat boot dan reset. Pastikan modul driver tidak membuat pompa menyala ketika ESP32 belum selesai booting.
+Alokasi output dosing yang dipakai pada rancangan ini adalah GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Semua output harus dipaksa ke level OFF relay saat boot dan reset. Pastikan modul relay tidak membuat pompa menyala ketika ESP32 belum selesai booting.
 
 | Board | GPIO | Fungsi |
 |---|---:|---|
@@ -369,13 +401,13 @@ Alokasi output dosing yang dipakai pada rancangan ini adalah GPIO25 untuk Nutris
 | ESP32 #1 DevKit V1 30-pin | GPIO32 | Analog TDS 2 (ADC1, jika output analog) |
 | ESP32 #1 DevKit V1 30-pin | GPIO27 | DATA AM2301 |
 | ESP32 #1 DevKit V1 30-pin | GPIO33 | Pulsa YF-S201 (input digital; pull-up 3,3 V bila perlu) |
-| ESP32 #1 DevKit V1 30-pin | GPIO25 | IN driver MOSFET pompa Nutrisi A |
-| ESP32 #1 DevKit V1 30-pin | GPIO26 | IN driver MOSFET pompa Nutrisi B |
-| ESP32 #1 DevKit V1 30-pin | GPIO14 | IN driver MOSFET pompa pH Down |
+| ESP32 #1 DevKit V1 30-pin | GPIO25 | IN1 modul relay pompa Nutrisi A |
+| ESP32 #1 DevKit V1 30-pin | GPIO26 | IN2 modul relay pompa Nutrisi B |
+| ESP32 #1 DevKit V1 30-pin | GPIO14 | IN3 modul relay pompa pH Down (perhatikan perilaku boot GPIO14) |
 | ESP32 #2 | GPIO16 | RX UART dari TX PZEM (jika tersedia pada board) |
 | ESP32 #2 | GPIO17 | TX UART ke RX PZEM (jika tersedia pada board) |
 
-Mapping ESP32 #1: GPIO34 untuk analog pH, GPIO35 untuk TDS 1, GPIO32 untuk TDS 2, GPIO27 untuk AM2301, GPIO33 untuk pulsa YF-S201, GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Tiga GPIO dosing mengendalikan tiga driver yang terpisah. GPIO16/17 pada ESP32 #2 adalah rancangan UART PZEM sementara dan harus dicocokkan dengan tipe board serta label TTL unit.
+Mapping ESP32 #1: GPIO34 untuk analog pH, GPIO35 untuk TDS 1, GPIO32 untuk TDS 2, GPIO27 untuk AM2301, GPIO33 untuk pulsa YF-S201, GPIO25 untuk Nutrisi A, GPIO26 untuk Nutrisi B, dan GPIO14 untuk pH Down. Tiga GPIO dosing mengendalikan tiga kanal relay yang terpisah. GPIO16/17 pada ESP32 #2 adalah rancangan UART PZEM sementara dan harus dicocokkan dengan tipe board serta label TTL unit.
 
 # 6. Software yang digunakan
 
@@ -390,7 +422,7 @@ Tugas firmware:
 - Membaca sensor secara berkala.
 - Menyaring pembacaan yang berisik.
 - Mengirim JSON melalui MQTT.
-- ESP32 #1 menerima perintah dosing, memeriksa interlock, memastikan seluruh pompa OFF saat boot/reset, membatasi durasi, dan mengirim status tiap kanal pompa (idle/running/done/error).
+- ESP32 #1 menerima perintah dosing, memeriksa interlock, memastikan seluruh relay pompa OFF saat boot/reset (dengan memperhitungkan logika active-low/active-high), membatasi durasi, membatasi frekuensi switching relay, dan mengirim status tiap kanal pompa (idle/running/done/error).
 - ESP32 #2 hanya membaca PZEM dan mengirim telemetri listrik; tidak menerima perintah pompa.
 
 ## 6.2 Pada Raspberry Pi 5
@@ -471,7 +503,7 @@ Contoh status dosing yang dikirim ESP32 #1:
 }
 ```
 
-Gunakan ID pompa yang ditetapkan untuk tiga kanal ini: `nutrient_a`, `nutrient_b`, dan `ph_down`. Firmware hanya boleh menerima ID yang terdaftar, lalu memvalidasi durasi maksimum, izin mode, status sensor, dan interlock sebelum mengaktifkan driver. Karena pompa pH Up tidak termasuk perangkat saat ini, sistem tidak dapat menaikkan pH secara otomatis ketika pH terlalu rendah; tampilkan alarm dan minta tindakan operator.
+Gunakan ID pompa yang ditetapkan untuk tiga kanal ini: `nutrient_a`, `nutrient_b`, dan `ph_down`. Firmware hanya boleh menerima ID yang terdaftar, lalu memvalidasi durasi maksimum (dan durasi minimum yang realistis untuk relay), izin mode, status sensor, dan interlock sebelum mengaktifkan relay. Karena pompa pH Up tidak termasuk perangkat saat ini, sistem tidak dapat menaikkan pH secara otomatis ketika pH terlalu rendah; tampilkan alarm dan minta tindakan operator.
 
 Angka payload hanya contoh format, bukan hasil pengukuran sebenarnya.
 
@@ -528,9 +560,9 @@ Kartu ringkasan:
 - Status tiap pompa: OFF / RUNNING / DONE / ERROR.
 - Riwayat dosing: waktu, ID pompa/cairan, durasi, estimasi volume, operator, alasan, dan hasil pembacaan setelah pencampuran.
 - Sakelar mode monitoring-only/manual/semi-otomatis/otomatis.
-- Batas maksimum durasi per aktivasi, volume per siklus, batas harian, dan jeda antar-dosing.
+- Batas maksimum durasi per aktivasi, volume per siklus, batas harian, jeda antar-dosing, dan batas jumlah aktivasi relay per jam.
 
-Perintah dari dashboard diteruskan Raspberry Pi ke ESP32 #1. Untuk keselamatan, tombol manual tidak boleh mengaktifkan pompa tanpa batas waktu. ESP32 #1 harus memiliki timeout lokal sehingga pompa mati walaupun koneksi MQTT terputus atau Raspberry Pi restart.
+Perintah dari dashboard diteruskan Raspberry Pi ke ESP32 #1. Untuk keselamatan, tombol manual tidak boleh mengaktifkan pompa tanpa batas waktu. ESP32 #1 harus memiliki timeout lokal sehingga relay pompa mati walaupun koneksi MQTT terputus atau Raspberry Pi restart.
 
 ## 7.6 Halaman Alarm dan Log
 Contoh alarm:
@@ -654,13 +686,14 @@ Tentukan jenis koreksi dari aturan tervalidasi
         |
 Periksa interlock: flow memadai, tidak ada pompa aktif,
 jeda dosing selesai, batas volume/durasi harian aman,
+batas aktivasi relay per jam aman,
 tangki dan sensor dalam kondisi valid
         |
 Raspberry Pi mengirim permintaan ke ESP32 #1
         |
-ESP32 #1 memvalidasi ulang dan mengaktifkan driver terkait
+ESP32 #1 memvalidasi ulang dan mengaktifkan relay terkait
         |
-Pompa berhenti oleh timer lokal / STOP / fault
+Relay dilepas (pompa berhenti) oleh timer lokal / STOP / fault
         |
 Tunggu pencampuran -> baca ulang pH/TDS -> simpan log
 ```
@@ -669,12 +702,12 @@ Ketentuan minimum:
 - Mulai dari mode manual dan air uji, bukan cairan kimia berbahaya.
 - Gunakan dosis kecil dan terukur.
 - Jangan melakukan dosing berulang sebelum air tercampur dan sensor stabil.
-- Batasi durasi tiap aktivasi dan jumlah aktivasi per jam/hari.
+- Batasi durasi tiap aktivasi dan jumlah aktivasi per jam/hari (juga untuk menjaga umur kontak relay).
 - Sediakan tombol stop fisik atau pemutus daya pompa.
 - Jika sensor error atau data kedaluwarsa, dosing otomatis harus dinonaktifkan.
 - Jika flow tidak ada ketika sirkulasi diwajibkan, ESP32 #1 menolak dosing.
 - Saat koneksi MQTT/server terputus, pompa yang sedang berjalan tetap berhenti sesuai timeout lokal; jangan menunggu perintah STOP dari server.
-- Pompa cairan berbeda harus menggunakan selang dan kanal driver terpisah.
+- Pompa cairan berbeda harus menggunakan selang dan kanal relay terpisah.
 - Dosing otomatis baru boleh dipakai setelah kalibrasi dan uji hubungan dosis terhadap perubahan pH.
 
 # 9. Tahapan pengerjaan dari nol sampai alat jadi
@@ -685,7 +718,8 @@ Ketentuan minimum:
 3. Foto jelas konektor/pin TDS Meter V1.0.
 4. Foto terminal PZEM dan label versinya.
 5. Pastikan kabel YF-S201 dan pompa sesuai spesifikasi.
-6. Tentukan catu daya yang akan digunakan.
+6. Foto modul relay dan catat tegangan coil, logika trigger (active-low/high), dan keberadaan jumper JD-VCC.
+7. Tentukan catu daya yang akan digunakan.
 
 **Output:** daftar komponen final dan pinout yang sudah terverifikasi.
 
@@ -700,17 +734,18 @@ Ketentuan minimum:
 **Output:** setiap sensor dapat dibaca secara mandiri.
 
 ## Tahap 3 — Uji kendali pompa
-1. Gunakan catu 6 V terpisah.
-2. Hubungkan pompa melalui MOSFET/driver.
-3. Uji ON/OFF dengan durasi singkat.
-4. Ukur arus saat start dan saat berjalan.
-5. Pastikan pompa mati saat ESP32 restart.
-6. Uji timeout jika perintah STOP tidak datang.
+1. Uji modul relay tanpa pompa terlebih dahulu (pakai LED/multimeter pada kontak) untuk memastikan logika active-low/high benar.
+2. Gunakan catu 6 V terpisah.
+3. Hubungkan pompa melalui kontak relay (COM–NO) dengan dioda flyback.
+4. Uji ON/OFF dengan durasi singkat.
+5. Ukur arus saat start dan saat berjalan; pastikan di bawah rating kontak relay.
+6. Pastikan relay tidak menyala dan pompa mati saat ESP32 restart (termasuk GPIO14 saat boot).
+7. Uji timeout jika perintah STOP tidak datang.
 
 **Output:** pompa dapat dikendalikan secara aman.
 
 ## Tahap 4 — Firmware ESP32
-- ESP32 #1: baca pH, TDS 1, TDS 2, AM2301, dan flow; kendalikan semua pompa dosing melalui driver; terima perintah dosing; kirim MQTT.
+- ESP32 #1: baca pH, TDS 1, TDS 2, AM2301, dan flow; kendalikan semua pompa dosing melalui modul relay; terima perintah dosing; kirim MQTT.
 - ESP32 #2: baca PZEM saja dan kirim telemetri listrik melalui MQTT.
 - Tambahkan status online/offline dan watchdog.
 - Uji setiap node tanpa dashboard terlebih dahulu.
@@ -750,7 +785,7 @@ Buat halaman Overview, Water Quality, Flow, Electrical, Dosing, dan Alarm/Log. P
 - Kalibrasi TDS menggunakan larutan standar.
 - Kalibrasi flow menggunakan pengukuran volume dan waktu.
 - Bandingkan PZEM dengan meter referensi.
-- Uji debit pompa peristaltik dengan menimbang/mengukur volume cairan yang keluar selama durasi tertentu.
+- Uji debit pompa peristaltik dengan menimbang/mengukur volume cairan yang keluar selama durasi tertentu (sudah termasuk delay respons relay).
 
 **Output:** faktor kalibrasi terdokumentasi dan nilai dashboard dapat dipertanggungjawabkan.
 
@@ -761,7 +796,7 @@ Gunakan Wokwi untuk menguji:
 - Logika ESP32.
 - Pembacaan ADC tiruan untuk pH/TDS.
 - Perhitungan pulsa flow sensor menggunakan input digital/pulse generator yang disimulasikan.
-- Logika timeout tiga pompa menggunakan tiga LED sebagai pengganti driver motor: GPIO25 = Nutrisi A, GPIO26 = Nutrisi B, GPIO14 = pH Down.
+- Logika timeout tiga pompa menggunakan tiga LED (atau komponen relay Wokwi jika tersedia) sebagai pengganti relay: GPIO25 = Nutrisi A, GPIO26 = Nutrisi B, GPIO14 = pH Down. Pastikan logika active-low/high di simulasi sama dengan modul relay asli.
 - Koneksi MQTT jika konfigurasi simulasi mendukung broker yang dapat dijangkau.
 
 Tidak semua modul fisik (khususnya PZEM, papan pH tertentu, dan TDS Meter V1.0) tersedia sebagai komponen Wokwi yang identik. Karena itu, simulasi Wokwi hanya menguji **logika dan alur data**, bukan membuktikan akurasi sensor fisik.
@@ -837,12 +872,16 @@ Pisahkan tabel/collection untuk:
 - [ ] Instalasi AC PZEM aman, tertutup, dan diperiksa teknisi kompeten.
 - [ ] Output flow sensor aman untuk GPIO 3,3 V.
 - [ ] Pompa memakai catu 6 V terpisah.
-- [ ] Pompa dikendalikan MOSFET/driver, bukan GPIO langsung.
-- [ ] Diode flyback/proteksi motor tersedia.
-- [ ] Setiap pompa memiliki kanal driver tersendiri, catu sesuai, dan timeout lokal di ESP32 #1.
+- [ ] Pompa dikendalikan modul relay (kontak COM–NO), bukan GPIO langsung.
+- [ ] Logika trigger relay (active-low/high) sudah dipastikan dan diset benar di firmware.
+- [ ] Modul relay bisa dipicu level 3,3 V ESP32 dan rating kontak DC di atas arus pompa.
+- [ ] Coil relay mendapat catu 5 V yang cukup (bukan dari pin 3V3 ESP32).
+- [ ] Relay tidak menyala dan pompa tidak berputar saat ESP32 boot/reset (termasuk GPIO14).
+- [ ] Diode flyback/proteksi motor terpasang paralel pada tiap pompa.
+- [ ] Setiap pompa memiliki kanal relay tersendiri, catu sesuai, dan timeout lokal di ESP32 #1.
 - [ ] Perintah dosing diarahkan ke ESP32 #1 dan diuji saat MQTT terputus.
 - [ ] ESP32 #2 hanya membaca PZEM dan tidak memiliki kendali pompa.
-- [ ] Semua GND sinyal DC yang perlu sudah tersambung bersama.
+- [ ] Semua GND sinyal DC yang perlu sudah tersambung bersama (GND sisi sinyal relay dengan ESP32).
 - [ ] Kabel AC dipisahkan dari kabel sinyal.
 - [ ] Mode dosing otomatis masih OFF saat commissioning.
 - [ ] Dashboard membedakan data dummy dan data asli.
@@ -855,10 +894,11 @@ Berdasarkan foto dan keterangan yang ada, hal berikut belum dapat dipastikan den
 2. **Pin TDS 1 dan TDS 2:** kedua modul memiliki probe sendiri, tetapi label pin/jenis antarmuka masing-masing masih harus diverifikasi melalui foto sisi konektor dan sisi komponen.
 3. **Tegangan dan susunan pin modul pH.** Enam pin disebut TO, DO, PO, G, G, V+, tetapi tegangan catu dan level PO perlu diukur.
 4. **PZEM V4.0.** Perlu foto terminal sisi AC, CT, dan konektor TTL agar pemetaan kabel sesuai varian.
-5. **Catu daya sistem.** Tegangan dan kapasitas adaptor untuk ESP32, Raspberry Pi 5, sensor, serta pompa perlu ditetapkan.
+5. **Catu daya sistem.** Tegangan dan kapasitas adaptor untuk ESP32, Raspberry Pi 5, sensor, coil relay, serta pompa perlu ditetapkan.
 6. **Jenis cairan dosing dan volume tangki.** Ini wajib diketahui sebelum menentukan dosis, durasi pompa, dan aturan otomatis.
+7. **Modul relay.** Perlu dipastikan jumlah kanal, tegangan coil, logika trigger (active-low/high), keberadaan optocoupler/jumper JD-VCC, serta rating kontak DC. Foto modul (sisi komponen dan tulisan pin) akan membantu verifikasi.
 
-Jangan menganggap rancangan pin sementara pada dokumen ini sebagai instruksi final untuk menyambungkan semua kabel. Khusus TDS dan PZEM, verifikasi pinout dulu.
+Jangan menganggap rancangan pin sementara pada dokumen ini sebagai instruksi final untuk menyambungkan semua kabel. Khusus TDS, PZEM, dan modul relay, verifikasi pinout dan spesifikasi dulu.
 
 # 14. Rencana pengembangan bertahap
 
@@ -869,7 +909,7 @@ Jangan menganggap rancangan pin sementara pada dokumen ini sebagai instruksi fin
 - Seluruh pompa dosing masih OFF.
 
 **Versi 2 — Manual dosing**
-- ESP32 #1 mengendalikan pompa melalui driver terpisah.
+- ESP32 #1 mengendalikan pompa melalui kanal relay terpisah.
 - Tombol manual per pompa pada dashboard.
 - Durasi/volume dibatasi, ada Stop All, timeout lokal, dan log.
 
@@ -887,14 +927,14 @@ Jangan menganggap rancangan pin sementara pada dokumen ini sebagai instruksi fin
 
 ## Kesimpulan
 
-Alat ini bekerja sebagai satu sistem terintegrasi: **ESP32 #1 menangani seluruh sensor kualitas air (pH, TDS 1, TDS 2, AM2301), flow sensor, dan kendali pompa dosing; ESP32 #2 khusus monitoring listrik melalui PZEM; Raspberry Pi 5 menjadi server lokal, database, pusat dashboard, alarm, dan pengelolaan profil tanaman.**
+Alat ini bekerja sebagai satu sistem terintegrasi: **ESP32 #1 menangani seluruh sensor kualitas air (pH, TDS 1, TDS 2, AM2301), flow sensor, dan kendali pompa dosing melalui modul relay; ESP32 #2 khusus monitoring listrik melalui PZEM; Raspberry Pi 5 menjadi server lokal, database, pusat dashboard, alarm, dan pengelolaan profil tanaman.**
 
 Alur sederhananya:
 
 ```text
 SENSOR -> ESP32 -> MQTT -> RASPBERRY PI 5 -> DATABASE -> DASHBOARD
                                   |
-                                  +---- perintah dosing ----> ESP32 #1 -> DRIVER -> POMPA
+                                  +---- perintah dosing ----> ESP32 #1 -> MODUL RELAY -> POMPA
 ```
 
 Mulai dari monitoring terlebih dahulu. Setelah pembacaan sensor stabil dan terkalibrasi, lanjutkan ke kendali pompa manual, kemudian semi-otomatis, dan terakhir otomatis. Ini membuat proses pengembangan lebih mudah diuji dan mengurangi risiko salah dosing atau kerusakan komponen.
@@ -932,9 +972,9 @@ Mulai dengan satu tandon nutrisi dan satu zona tanaman.
 | Sensor TDS | 2 × TDS Meter V1.0, masing-masing dengan probe sendiri |
 | Sensor udara | AM2301 untuk suhu dan kelembapan udara |
 | Flow sensor | YF-S201 pada jalur yang sesuai |
-| Pompa dosing | Peristaltik 6 V untuk cairan dosis yang kompatibel |
+| Pompa dosing | Peristaltik 6 V untuk cairan dosis yang kompatibel, dikendalikan modul relay |
 | Server | Raspberry Pi 5, berjalan lokal |
-| Kontrol | ESP32 #1 untuk sensor air, flow, dan pompa dosing; ESP32 #2 khusus PZEM |
+| Kontrol | ESP32 #1 untuk sensor air, flow, dan relay pompa dosing; ESP32 #2 khusus PZEM |
 
 Jaga tandon tetap tertutup tetapi mudah diakses untuk pengambilan sampel dan perawatan. Pasang sensor pada titik yang representatif, tidak tepat di keluaran pompa dosing. Pastikan larutan tercampur sebelum pembacaan digunakan untuk keputusan dosing.
 
@@ -1003,16 +1043,16 @@ Hari fase bukan aturan kaku. Pindah fase berdasarkan kondisi tanaman dan catatan
 
 ### Tahap D — Uji dosing secara bertahap
 
-1. Ukur debit aktual pompa peristaltik dengan menampung cairan selama durasi tertentu. Ulangi minimal tiga kali.
+1. Ukur debit aktual pompa peristaltik dengan menampung cairan selama durasi tertentu melalui relay yang sama dengan yang dipakai sistem. Ulangi minimal tiga kali.
 2. Hitung rata-rata mL/detik atau mL/menit dan variasinya.
 3. Uji pompa dengan air bersih terlebih dahulu, bukan langsung dengan cairan koreksi.
-4. Verifikasi bahwa perintah dosis memiliki batas durasi, batas volume per siklus, jeda pencampuran, dan tombol berhenti darurat.
+4. Verifikasi bahwa perintah dosis memiliki batas durasi, batas volume per siklus, jeda pencampuran, batas aktivasi relay per jam, dan tombol berhenti darurat.
 5. Untuk percobaan awal, operator menyetujui setiap dosis (manual-confirmation).
 6. Setelah hasil kalibrasi dan prosedur keselamatan tervalidasi, uji mode otomatis pada larutan uji terpisah terlebih dahulu.
 7. Jangan menambahkan nutrisi AB Mix pekat langsung ke area probe. Pastikan cairan tercampur sebelum pembacaan ulang.
 8. Simpan nilai sebelum dosing, jenis cairan, volume/durasi, operator, waktu, dan nilai sesudah pencampuran.
 
-Pompa peristaltik yang tercantum pada inventaris memiliki spesifikasi listing 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, dan 20–60 mL/menit. Pada konfigurasi sekarang ada tiga pompa: Nutrisi A, Nutrisi B, dan pH Down. Masing-masing memerlukan driver dan jalur cairan tersendiri. Angka debit listing hanya perkiraan; debit nyata setiap pompa wajib diukur menggunakan selang, cairan, dan tegangan yang benar-benar dipakai.
+Pompa peristaltik yang tercantum pada inventaris memiliki spesifikasi listing 4–6 VDC, rekomendasi 6 V, sekitar 300 mA, dan 20–60 mL/menit. Pada konfigurasi sekarang ada tiga pompa: Nutrisi A, Nutrisi B, dan pH Down. Masing-masing memerlukan kanal relay dan jalur cairan tersendiri. Angka debit listing hanya perkiraan; debit nyata setiap pompa wajib diukur menggunakan selang, cairan, dan tegangan yang benar-benar dipakai.
 
 ### Tahap E — Evaluasi akhir
 
@@ -1100,4 +1140,3 @@ Pengujian awal dinyatakan berhasil secara teknis jika:
 8. Alarm aliran berhenti dan sensor offline dapat diuji.
 9. Hasil pengukuran sensor dibandingkan dengan alat pembanding.
 10. Catatan pertumbuhan pakcoy dapat diekspor untuk analisis.
-
