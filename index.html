@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>Wiring 2D Monitoring Kualitas Air</title>
+<meta name="claude:search" content="Diagram wiring 2D interaktif sistem monitoring kualitas air hidroponik: dua ESP32, Raspberry Pi 5, sensor pH, dua TDS, AM2301, flow YF-S201, PZEM-004T, modul relay dan tiga pompa dosing, termasuk sisi listrik AC dengan colokan L/N dan bus L/N seperti kabel roll. Komponen bisa ditarik dan digeser, kabel ikut bergerak. Mirip skema rangkaian elektronik atau diagram kabel.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef1f5;--fg:#14202b;--pn:rgba(255,255,255,.94);--bd:#c4cdd8;--ac:#0a6cff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1117;--fg:#e6edf3;--pn:rgba(22,27,34,.94);--bd:#30363d;--ac:#58a6ff}}
+:root[data-theme="dark"]{--bg:#0d1117;--fg:#e6edf3;--pn:rgba(22,27,34,.94);--bd:#30363d;--ac:#58a6ff}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#sv{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;color:var(--fg)}
+.nm{font:700 11px system-ui,sans-serif;fill:var(--fg);text-anchor:middle;pointer-events:none}
+.pl{font:600 8px system-ui,sans-serif;fill:#fff;stroke:rgba(0,0,0,.7);stroke-width:2.2px;paint-order:stroke;pointer-events:none}
+#sv.np .pl{display:none}.cp{cursor:move}.wr{pointer-events:stroke;cursor:pointer;stroke-linejoin:round}.wr:hover{stroke-width:5}
+#p{position:fixed;left:8px;top:calc(env(safe-area-inset-top,0px) + 44px);width:min(320px,88vw);max-height:calc(100% - 124px - env(safe-area-inset-top,0px));overflow:auto;background:var(--pn);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;z-index:5}
+#p.h{display:none}#p b{font-size:15px;display:block}#p small{display:block;opacity:.75;margin:3px 0}
+#lg label,#op label{display:flex;align-items:center;gap:6px;margin:2px 0;cursor:pointer}
+#lg i{width:18px;height:6px;border-radius:3px;display:inline-block}
+#op{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+button{font:inherit;color:var(--fg);background:var(--pn);border:1px solid var(--bd);border-radius:6px;padding:3px 9px;cursor:pointer}
+button:focus-visible,input:focus-visible,li:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+#ls{list-style:none;margin:6px 0;padding:0}
+#ls li{display:flex;gap:6px;padding:3px 5px;border-radius:5px;cursor:pointer;align-items:flex-start}
+#ls li:hover{background:rgba(128,128,128,.15)}#ls li.on{background:var(--ac);color:#fff}
+#ls li i{flex:none;width:8px;height:8px;border-radius:50%;margin-top:5px}
+#tb{position:fixed;right:8px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:6;display:flex;gap:4px}
+#i{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);background:var(--pn);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;z-index:5;pointer-events:none}
+</style></head><body>
+<svg id="sv" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="gd" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="currentColor" opacity=".22"/></pattern></defs><rect x="-4000" y="-4000" width="9000" height="9000" fill="url(#gd)"/></svg>
+<div id="p"><button id="cl" style="float:right">Tutup</button><b>Wiring 2D: kualitas air dan dosing</b><small>2 × ESP32 + Raspberry Pi 5, pompa dosing lewat relay. Tarik komponen untuk menggesernya, kabel ikut bergerak.</small>
+<small><strong>Cara baca sisi AC:</strong> colokan PLN punya 2 lubang, L (fasa, coklat) dan N (netral, biru). Keduanya masuk ke Bus L dan Bus N, seperti kabel roll (colok T), lalu tiap alat mengambil L dan N dari bus itu. Cincin CT hanya dilewati kabel L.</small>
+<div id="lg"></div>
+<div id="op"><label><input type="checkbox" id="tp" checked>Label pin</label><button id="ro" aria-pressed="false">Rapikan kabel</button><button id="rl">Susun ulang</button></div>
+<ul id="ls"></ul>
+<small>Rancangan sementara. Pin TDS, modul pH, PZEM, dan modul relay PERLU VERIFIKASI. Sisi AC wajib dikerjakan teknisi kompeten.</small></div>
+<div id="tb"><button id="zi" aria-label="Perbesar">+</button><button id="zo" aria-label="Perkecil">−</button><button id="hm">Reset tampilan</button><button id="mn">Daftar kabel</button></div>
+<div id="i"></div>
+<script>
+const S=26,$=s=>document.querySelector(s),ns='http://www.w3.org/2000/svg',hint='Tarik komponen untuk menggeser, geser latar untuk pan, scroll untuk zoom. Klik kabel untuk menyorotnya. Tombol "Daftar kabel" membuka legenda dan daftar kabel.';
+const D={ac:['AC fasa L (coklat)','#a06a2c'],acn:['AC netral N (biru)','#2962ff'],p5:['+5 V','#ff453a'],gnd:['GND','#8b949e'],v33:['+3,3 V','#ff9f0a'],an:['Sinyal analog','#30d158'],dg:['Sinyal digital / IN relay','#0a84ff'],ur:['UART PZEM','#ffd60a'],p6:['+6 V pompa','#ff2d95'],n6:['−6 V pompa','#b266ff'],pr:['Kabel probe','#cfd8dc'],ct:['Kabel CT','#e5c07b'],wf:['Wi-Fi / MQTT','#ffffff'],lan:['LAN','#9ad1ff'],fl:['Selang dan pipa air','#7aa6c2']};
+const sl={};for(let i=0;i<11;i++)sl['s'+i]=[-2.5+i*.5,0];
+const slB={};for(let i=0;i<11;i++)slB['s'+i]=[-6+i*1.2,0];
+const e1={};'GPIO34 GPIO35 GPIO32 GPIO33 GPIO25 GPIO26 GPIO27 GPIO14 GND VIN'.split(' ').forEach((n,i)=>e1[n]=[2.1,-3.8+i*.75]);e1['3V3']=[-2.1,-3.8];e1.W=[0,3.5];
+const CL=[
+['TANK','Tandon nutrisi 10–20 L',24,-2,8,9,'#4aa3df',{}],
+['TRAY','Talang tanam pakcoy',24,-9.5,9,3,'#5d4037',{}],
+['AC','Colokan PLN 220 V + MCB',-24,-14,4,3.4,'#e8e2d6',{L:[2,-.5],N:[2,.5]}],
+['BL','Bus L (fasa), seperti kabel roll',-12,-18.5,14,1,'#a06a2c',slB],
+['BN','Bus N (netral)',-12,-16.6,14,1,'#1e3a8a',slB],
+['PSUPI','Adaptor Pi 5V/5A',-17,-14,3,2,'#37474f',{L:[-1.1,-.4],N:[-1.1,.4],'5V':[1.1,0]}],
+['PI','Raspberry Pi 5 (server lokal)',-17,-8,5,3.5,'#2e7d32',{USBC:[0,-1.4],LAN:[-2.1,0]}],
+['RT','Router Wi-Fi',-24,-8,3.5,2.2,'#455a64',{W:[0,0],LAN:[1.4,0]}],
+['PSU5','Catu 5 V sistem',-8,-14,3,2,'#37474f',{L:[-1.1,-.4],N:[-1.1,.4],'+':[1.1,-.5],'-':[1.1,.5]}],
+['B5','Bus +5 V',3,-11,6,1,'#b71c1c',sl],
+['BG','Bus GND',10,-11,6,1,'#263238',sl],
+['ESP1','ESP32 #1 (DevKit V1 30-pin)',0,0,4.6,9.5,'#1b2a41',e1],
+['ESP2','ESP32 #2 (khusus PZEM)',-10,8,4.6,7,'#1b2a41',{GPIO16:[-2.1,-1.5],GPIO17:[-2.1,-.75],GND:[-2.1,0],VIN:[-2.1,.75],W:[0,2.5]}],
+['PZEM','PZEM-004T V4.0',-19,8,4,5,'#1e88e5',{TX:[1.6,-1.5],RX:[1.6,-.5],GND:[1.6,.5],VCC:[1.6,1.5],L:[-1.6,-.8],N:[-1.6,.8],CT:[0,2.1]}],
+['CT','CT PZEM',-23,5,2.4,1.4,'#e5c07b',{in:[-1,-.3],out:[1,-.3],cab:[0,.4]}],
+['PH','Modul PH-Sensor 6 pin',10,-7,3.6,3.2,'#6a1b9a',{TO:[-1.4,-1.25],DO:[-1.4,-.75],PO:[-1.4,-.25],G:[-1.4,.25],G2:[-1.4,.75],'V+':[-1.4,1.25],BNC:[1.5,0]}],
+['T1','Modul TDS V1.0 #1',10,-2.5,3,2.6,'#00695c',{OUT:[-1.2,-.8],VCC:[-1.2,0],GND:[-1.2,.8],PR:[1.2,0]}],
+['T2','Modul TDS V1.0 #2',10,2,3,2.6,'#00695c',{OUT:[-1.2,-.8],VCC:[-1.2,0],GND:[-1.2,.8],PR:[1.2,0]}],
+['AM','AM2301 (udara)',10,6.5,2,1.6,'#78909c',{VCC:[-.7,-.5],DATA:[-.7,0],GND:[-.7,.5]}],
+['FL','Flow YF-S201',16,-9.5,3,2.2,'#9e9e9e',{VCC:[-.9,0],GND:[0,0],SIG:[.9,0]}],
+['R4','Pull-up 4,7 kΩ',6,-3.5,1.6,.6,'#c8a165',{a:[-.6,0],b:[.6,0]}],
+['PHP','Elektroda pH E201-C',21.5,-5.2,.7,.7,'#ab47bc',{BNC:[0,0]}],
+['TP1','Probe TDS 1',21.5,-2.2,.7,.7,'#26a69a',{C:[0,0]}],
+['TP2','Probe TDS 2',21.5,.8,.7,.7,'#26a69a',{C:[0,0]}],
+['CP','Pompa sirkulasi AC (beban PZEM)',31,-2,3,2.5,'#546e7a',{L:[-1.2,-.4],N:[-1.2,.4]}],
+['RLY','Modul relay 3-CH',6,12,8,3,'#c62828',{VCC:[-3.5,-1.1],GND:[-2.8,-1.1],IN1:[-1.6,-1.1],IN2:[-.4,-1.1],IN3:[.8,-1.1],COM1:[-3,1.1],NO1:[-2.1,1.1],COM2:[-.4,1.1],NO2:[.5,1.1],COM3:[2.2,1.1],NO3:[3.1,1.1]}],
+['PSU6','Catu 6 V pompa',16,17,3.5,2.2,'#37474f',{L:[-1.3,-.4],N:[-1.3,.4],'+':[1.3,-.5],'-':[1.3,.5]}],
+['EST','Sekering + stop darurat',12.5,15,2.6,1.6,'#ff6f00',{in:[1,0],out:[-1,0]}],
+['PA','Pompa Nutrisi A',20,7,2.6,2.6,'#fdd835',{'+':[-.6,0],'-':[.6,0]}],
+['PB','Pompa Nutrisi B',23.5,7,2.6,2.6,'#fdd835',{'+':[-.6,0],'-':[.6,0]}],
+['PD','Pompa pH Down',27,7,2.6,2.6,'#fdd835',{'+':[-.6,0],'-':[.6,0]}],
+['DA','Dioda flyback A',20,9.7,1.2,.6,'#212121',{K:[-.5,0],A:[.5,0]}],
+['DB','Dioda flyback B',23.5,9.7,1.2,.6,'#212121',{K:[-.5,0],A:[.5,0]}],
+['DD','Dioda flyback pH',27,9.7,1.2,.6,'#212121',{K:[-.5,0],A:[.5,0]}],
+['BA','Botol Nutrisi A',20,13.5,2,2,'#e57373',{}],
+['BB','Botol Nutrisi B',23.5,13.5,2,2,'#64b5f6',{}],
+['BD','Botol pH Down',27,13.5,2,2,'#ffb74d',{}]];
+const K={};CL.forEach(r=>K[r[0]]={id:r[0],n:r[1],x:r[2],z:r[3],w:r[4],d:r[5],c:r[6],pins:r[7],ox:0,oy:0,u:0});
+const W=[
+['ac','AC.L','BL.*','Colokan PLN: kabel fasa (L) → Bus L'],
+['acn','AC.N','BN.*','Colokan PLN: kabel netral (N) → Bus N'],
+['ac','BL.*','PSUPI.L','Fasa (L) → adaptor Raspberry Pi 5'],
+['acn','BN.*','PSUPI.N','Netral (N) → adaptor Raspberry Pi 5'],
+['ac','BL.*','PSU5.L','Fasa (L) → catu 5 V sistem'],
+['acn','BN.*','PSU5.N','Netral (N) → catu 5 V sistem'],
+['ac','BL.*','PSU6.L','Fasa (L) → catu 6 V pompa dosing'],
+['acn','BN.*','PSU6.N','Netral (N) → catu 6 V pompa dosing'],
+['ac','BL.*','PZEM.L','Fasa (L) → terminal tegangan PZEM'],
+['acn','BN.*','PZEM.N','Netral (N) → terminal tegangan PZEM'],
+['ac','BL.*','CT.in','Fasa (L) → menembus cincin CT (tidak dipotong ke cincin)'],
+['ac','CT.out','CP.L','Fasa (L) keluar cincin CT → pompa sirkulasi (beban)'],
+['acn','BN.*','CP.N','Netral (N) → pompa sirkulasi'],
+['ct','CT.cab','PZEM.CT','Kabel CT → terminal CT PZEM'],
+['p5','PSUPI.5V','PI.USBC','5 V/5 A USB-C → Raspberry Pi 5'],
+['p5','PSU5.+','B5.*','+5 V catu → bus +5 V'],
+['gnd','PSU5.-','BG.*','GND catu 5 V → bus GND'],
+['p5','B5.*','ESP1.VIN','+5 V → VIN ESP32 #1'],
+['p5','B5.*','ESP2.VIN','+5 V → VIN ESP32 #2'],
+['p5','B5.*','RLY.VCC','+5 V → VCC coil modul relay'],
+['p5','B5.*','PH.V+','+5 V → V+ modul pH (verifikasi tegangan)'],
+['p5','B5.*','T1.VCC','+5 V → VCC TDS 1'],
+['p5','B5.*','T2.VCC','+5 V → VCC TDS 2'],
+['p5','B5.*','AM.VCC','+5 V → VCC AM2301'],
+['p5','B5.*','FL.VCC','+5 V → kabel merah YF-S201'],
+['p5','B5.*','PZEM.VCC','+5 V → VCC sisi TTL PZEM (verifikasi)'],
+['gnd','BG.*','ESP1.GND','GND → ESP32 #1'],
+['gnd','BG.*','ESP2.GND','GND → ESP32 #2'],
+['gnd','BG.*','RLY.GND','GND → modul relay'],
+['gnd','BG.*','PH.G','GND → G modul pH'],
+['gnd','BG.*','T1.GND','GND → TDS 1'],
+['gnd','BG.*','T2.GND','GND → TDS 2'],
+['gnd','BG.*','AM.GND','GND → AM2301'],
+['gnd','BG.*','FL.GND','GND → kabel hitam YF-S201'],
+['gnd','BG.*','PZEM.GND','GND → PZEM TTL'],
+['an','PH.PO','ESP1.GPIO34','PO modul pH → GPIO34 (ADC1), ukur ≤ 3,3 V'],
+['an','T1.OUT','ESP1.GPIO35','OUT TDS 1 → GPIO35 (ADC1), ukur ≤ 3,3 V'],
+['an','T2.OUT','ESP1.GPIO32','OUT TDS 2 → GPIO32 (ADC1), ukur ≤ 3,3 V'],
+['dg','AM.DATA','ESP1.GPIO27','DATA AM2301 → GPIO27'],
+['dg','FL.SIG','ESP1.GPIO33','Pulsa YF-S201 (kuning) → GPIO33'],
+['v33','ESP1.3V3','R4.a','3,3 V → pull-up 4,7 kΩ'],
+['dg','R4.b','ESP1.GPIO33','Ujung pull-up → jalur pulsa GPIO33'],
+['dg','ESP1.GPIO25','RLY.IN1','GPIO25 → IN1 relay CH1 (Nutrisi A)'],
+['dg','ESP1.GPIO26','RLY.IN2','GPIO26 → IN2 relay CH2 (Nutrisi B)'],
+['dg','ESP1.GPIO14','RLY.IN3','GPIO14 → IN3 relay CH3 (pH Down)'],
+['ur','PZEM.TX','ESP2.GPIO16','TX PZEM → RX ESP32 #2 (GPIO16)'],
+['ur','PZEM.RX','ESP2.GPIO17','RX PZEM ← TX ESP32 #2 (GPIO17)'],
+['pr','PH.BNC','PHP.BNC','Kabel BNC → elektroda pH'],
+['pr','T1.PR','TP1.C','Kabel probe TDS 1 (jangan tertukar)'],
+['pr','T2.PR','TP2.C','Kabel probe TDS 2 (jangan tertukar)'],
+['p6','PSU6.+','EST.in','+6 V catu → sekering + stop darurat'],
+['p6','EST.out','RLY.COM1','+6 V → COM relay CH1'],
+['p6','EST.out','RLY.COM2','+6 V → COM relay CH2'],
+['p6','EST.out','RLY.COM3','+6 V → COM relay CH3'],
+['p6','RLY.NO1','PA.+','NO CH1 → pompa Nutrisi A (+)'],
+['p6','RLY.NO2','PB.+','NO CH2 → pompa Nutrisi B (+)'],
+['p6','RLY.NO3','PD.+','NO CH3 → pompa pH Down (+)'],
+['n6','PA.-','PSU6.-','Pompa Nutrisi A (−) → −6 V'],
+['n6','PB.-','PSU6.-','Pompa Nutrisi B (−) → −6 V'],
+['n6','PD.-','PSU6.-','Pompa pH Down (−) → −6 V'],
+['p6','DA.K','PA.+','Dioda flyback A: katoda → pompa (+)'],
+['n6','DA.A','PA.-','Dioda flyback A: anoda → pompa (−)'],
+['p6','DB.K','PB.+','Dioda flyback B: katoda → pompa (+)'],
+['n6','DB.A','PB.-','Dioda flyback B: anoda → pompa (−)'],
+['p6','DD.K','PD.+','Dioda flyback pH: katoda → pompa (+)'],
+['n6','DD.A','PD.-','Dioda flyback pH: anoda → pompa (−)'],
+['wf','ESP1.W','RT.W','Wi-Fi MQTT: ESP32 #1 ↔ router'],
+['wf','ESP2.W','RT.W','Wi-Fi MQTT: ESP32 #2 ↔ router'],
+['lan','PI.LAN','RT.LAN','LAN: Raspberry Pi 5 ↔ router (jaringan lokal)'],
+['fl','BA','PA','Selang Nutrisi A: botol → pompa'],['fl','PA','TANK','Selang Nutrisi A: pompa → tandon'],
+['fl','BB','PB','Selang Nutrisi B: botol → pompa'],['fl','PB','TANK','Selang Nutrisi B: pompa → tandon'],
+['fl','BD','PD','Selang pH Down: botol → pompa'],['fl','PD','TANK','Selang pH Down: pompa → tandon'],
+['fl','TANK','CP','Pipa tandon → pompa sirkulasi'],['fl','CP','FL','Pipa pompa sirkulasi → flow sensor'],
+['fl','FL','TRAY','Pipa flow sensor → talang tanam'],['fl','TRAY','TANK','Aliran balik talang → tandon']];
+const el=(t,a,p)=>{const e=document.createElementNS(ns,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e};
+const ref=s=>{const i=s.indexOf('.');if(i<0)return{c:K[s]};const c=K[s.slice(0,i)];let p=s.slice(i+1);if(p=='*')p='s'+c.u++;return{c,p}};
+const pos=r=>{const q=r.p?r.c.pins[r.p]:[0,0];return[(r.c.x+q[0])*S+r.c.ox,(r.c.z+q[1])*S+r.c.oy]};
+const rn=r=>r.c.id+(r.p&&!/^s\d/.test(r.p)?'.'+r.p:'');
+const WR=W.map((w,i)=>({t:w[0],i,a:ref(w[1]),b:ref(w[2]),d:(i+1)+'. '+w[3]}));
+WR.forEach(w=>w.e=rn(w.a)+' → '+rn(w.b));
+const svg=$('#sv'),gC=el('g',{},svg),gW=el('g',{},svg);
+[['Seperti kabel roll (colok T):',-296],['L + N dibagi ke semua alat',-283]].forEach(t=>el('text',{class:'nm',x:-22.5*S,y:t[1]},svg).textContent=t[0]);
+let OR=false;
+const ex=(r,ox,oy)=>{if(['B5','BG','BL','BN'].includes(r.c.id))return[0,oy>0?1:-1];const q=r.p?r.c.pins[r.p]:null;return q&&(Math.abs(q[0])>=1||r.c.id=='AM')?[Math.sign(q[0]),0]:q&&q[1]?[0,Math.sign(q[1])]:[ox>0?1:-1,0]};
+const path=(a,b,i,w)=>{if(!OR){const m=(a[0]+b[0])/2+((i%9)-4)*8;return`M${a[0]},${a[1]} C${m},${a[1]} ${m},${b[1]} ${b[0]},${b[1]}`}
+const ea=ex(w.a,b[0]-a[0],b[1]-a[1]),eb=ex(w.b,a[0]-b[0],a[1]-b[1]),la=12+(i%5)*5,lb=12+((i+2)%5)*5,a1=[a[0]+ea[0]*la,a[1]+ea[1]*la],b1=[b[0]+eb[0]*lb,b[1]+eb[1]*lb],ln=((i%9)-4)*6,p=[a,a1];
+if(ea[0]&&eb[0])p.push([a1[0],(a[1]+b[1])/2+ln],[b1[0],(a[1]+b[1])/2+ln]);
+else if(!ea[0]&&!eb[0])p.push([(a[0]+b[0])/2+ln,a1[1]],[(a[0]+b[0])/2+ln,b1[1]]);
+else if(ea[0])p.push([b1[0],a1[1]]);else p.push([a1[0],b1[1]]);
+p.push(b1,b);return'M'+p.map(q=>q[0]+','+q[1]).join('L')};
+const dr=()=>WR.forEach(w=>w.p.setAttribute('d',path(pos(w.a),pos(w.b),w.i,w)));
+Object.values(K).forEach(c=>{const g=el('g',{class:'cp'},gC);c.g=g;
+el('rect',{x:(c.x-c.w/2)*S,y:(c.z-c.d/2)*S,width:c.w*S,height:c.d*S,rx:5,fill:c.c,'fill-opacity':c.id=='TANK'?.22:c.id=='TRAY'?.6:1,stroke:'rgba(0,0,0,.45)'},g);
+el('text',{class:'nm',x:c.x*S,y:(c.z-c.d/2)*S-5},g).textContent=c.n;
+if(c.id=='AC'){[-.6,.6].forEach(dx=>el('rect',{x:(c.x+dx)*S-4,y:c.z*S-6,width:8,height:20,rx:2,fill:'#222'},g));[['~220 V',-20],['MCB',34]].forEach(t=>el('text',{x:c.x*S,y:c.z*S+t[1],'text-anchor':'middle','font-size':11,'font-weight':700,fill:'#444','pointer-events':'none'},g).textContent=t[0])}
+const bar=['B5','BG','BL','BN'].includes(c.id);
+Object.entries(c.pins).forEach(([p,q])=>{if(bar&&+p.slice(1)>=c.u)return;const x=(c.x+q[0])*S,y=(c.z+q[1])*S;el('circle',{cx:x,cy:y,r:4,fill:'#ffd54f',stroke:'#222'},g);if(bar)return;
+const sd=Math.abs(q[0])>=1||c.id=='AM';el('text',{class:'pl',x:sd?x-Math.sign(q[0])*6:x,y:sd?y+3:q[1]<0?y-6:y+13,'text-anchor':sd?(q[0]>0?'end':'start'):'middle'},g).textContent=p=='W'?'Wi-Fi':p=='G2'?'G':p=='cab'?'CT':p});
+let s=null;
+g.addEventListener('pointerdown',e=>{e.stopPropagation();g.setPointerCapture(e.pointerId);s=[e.clientX,e.clientY,c.ox,c.oy]});
+g.addEventListener('pointermove',e=>{if(!s)return;const k=svg.getScreenCTM().a;c.ox=s[2]+(e.clientX-s[0])/k;c.oy=s[3]+(e.clientY-s[1])/k;g.setAttribute('transform',`translate(${c.ox} ${c.oy})`);dr()});
+g.addEventListener('pointerup',()=>s=null)});
+WR.forEach(w=>{w.p=el('path',{fill:'none',stroke:D[w.t][1],'stroke-width':w.t=='fl'?5:(w.t=='ac'||w.t=='acn')?3.4:2.2,'stroke-linecap':'round',class:'wr'},gW);
+if(w.t=='wf')w.p.setAttribute('stroke-dasharray','6 5');if(w.t=='fl')w.p.setAttribute('stroke-opacity',.55)});dr();
+$('#lg').innerHTML=Object.entries(D).map(([k,v])=>`<label><input type="checkbox" data-k="${k}" checked><i style="background:${v[1]}"></i>${v[0]}</label>`).join('');
+$('#ls').innerHTML=WR.map(w=>`<li tabindex="0" data-i="${w.i}"><i style="background:${D[w.t][1]}"></i><span>${w.d}</span></li>`).join('');
+let cur=null;
+function sel(i){cur=i;WR.forEach(w=>{const on=i==null||w.i==i;w.p.style.opacity=on?(w.i==i?1:''):.12;w.p.style.strokeWidth=w.i==i?'5':''});
+document.querySelectorAll('#ls li').forEach(l=>l.classList.toggle('on',+l.dataset.i===i));const l=document.querySelector('#ls li.on');l&&l.scrollIntoView({block:'nearest'});$('#i').textContent=i==null?hint:WR[i].d+'  ('+WR[i].e+')'}
+sel(null);
+$('#lg').onchange=e=>{const k=e.target.dataset.k,v=e.target.checked;WR.forEach(w=>{if(w.t==k){w.p.style.display=v?'':'none';document.querySelector('#ls li[data-i="'+w.i+'"]').hidden=!v}})};
+$('#ls').onclick=e=>{const l=e.target.closest('li');if(l){const i=+l.dataset.i;sel(cur===i?null:i)}};
+$('#ls').onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();e.target.click()}};
+$('#tp').onchange=e=>svg.classList.toggle('np',!e.target.checked);
+$('#rl').onclick=()=>{Object.values(K).forEach(c=>{c.ox=c.oy=0;c.g.removeAttribute('transform')});dr()};
+$('#ro').onclick=e=>{OR=!OR;e.target.textContent=OR?'Kabel melengkung':'Rapikan kabel';e.target.setAttribute('aria-pressed',OR);dr()};
+$('#mn').onclick=()=>$('#p').classList.toggle('h');$('#p').classList.add('h');
+let vb0,vb;const fit=()=>{const W=Math.max(innerWidth,300),H=Math.max(innerHeight,300),pw=0,k=Math.min((W-pw)/(63*S),(H-70)/(41*S)),ex=((W-pw)/k-63*S)/2;vb0=[-27*S-pw/k-ex,-20*S-(H/k-41*S)/2,W/k,H/k]};fit();vb=vb0.slice();const sv=()=>svg.setAttribute('viewBox',vb.join(' '));sv();
+const zoom=(f,cx,cy)=>{touched=true;vb=[cx-(cx-vb[0])*f,cy-(cy-vb[1])*f,vb[2]*f,vb[3]*f];sv()};
+const wp=e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse())};
+svg.addEventListener('wheel',e=>{e.preventDefault();const p=wp(e);zoom(e.deltaY>0?1.12:1/1.12,p.x,p.y)},{passive:false});
+$('#zi').onclick=()=>zoom(1/1.25,vb[0]+vb[2]/2,vb[1]+vb[3]/2);$('#zo').onclick=()=>zoom(1.25,vb[0]+vb[2]/2,vb[1]+vb[3]/2);$('#hm').onclick=()=>{fit();vb=vb0.slice();sv()};
+$('#cl').onclick=()=>$('#p').classList.add('h');
+let touched=false;addEventListener('resize',()=>{if(!touched){fit();vb=vb0.slice();sv()}});
+let pn=null;
+svg.addEventListener('pointerdown',e=>{pn=[e.clientX,e.clientY,vb[0],vb[1],0];svg.setPointerCapture(e.pointerId)});
+svg.addEventListener('pointermove',e=>{if(!pn)return;const k=svg.getScreenCTM().a,dx=e.clientX-pn[0],dy=e.clientY-pn[1];pn[4]=Math.max(pn[4],Math.hypot(dx,dy));if(pn[4]>=5)touched=true;vb[0]=pn[2]-dx/k;vb[1]=pn[3]-dy/k;sv()});
+svg.addEventListener('pointerup',e=>{if(pn&&pn[4]<5){const t=document.elementFromPoint(e.clientX,e.clientY),w=WR.find(w=>w.p===t);sel(w?w.i:null)}pn=null});
+</script></body></html>
